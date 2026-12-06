@@ -1193,7 +1193,7 @@ rmdir /S /Q "{tempRoot}"
             var card = new Border { Background = new SolidColorBrush(Color.FromRgb(43, 48, 62)),
                 CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(8), Width = 140 };
             var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-            stack.Children.Add(new Border
+            var avatarBorder = new Border
             {
                 Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Padding = new Thickness(3),
                 BorderThickness = speaking ? new Thickness(3) : new Thickness(1),
@@ -1207,7 +1207,9 @@ rmdir /S /Q "{tempRoot}"
                         FontSize = 25, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
                         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
                 }
-            });
+            };
+            _participantAvatarBorders[participant] = avatarBorder;
+            stack.Children.Add(avatarBorder);
             stack.Children.Add(new TextBlock { Text = displayName, Foreground = Brushes.White, FontSize = 12,
                 Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
             stack.Children.Add(new TextBlock { Text = participant == _friendCode ? (speaking ? "Вы говорите" : "Вы") : (speaking ? "Говорит" : "В комнате"),
