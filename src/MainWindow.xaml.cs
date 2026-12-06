@@ -1033,8 +1033,8 @@ rmdir /S /Q "{tempRoot}"
         soundPanel.Children.Add(new TextBlock { Text = "УСТРОЙСТВО ВВОДА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 0, 8) });
         var devices = new ComboBox { Padding = new Thickness(8), MinWidth = 390 };
         devices.Items.Add(new ComboBoxItem { Content = "Устройство по умолчанию Windows", Tag = -1 });
-        for (var i = 0; i < WaveInEvent.DeviceCount; i++)
-            devices.Items.Add(new ComboBoxItem { Content = WaveInEvent.GetCapabilities(i).ProductName, Tag = i });
+        for (var i = 0; i < WaveIn.DeviceCount; i++)
+            devices.Items.Add(new ComboBoxItem { Content = WaveIn.GetCapabilities(i).ProductName, Tag = i });
         var selected = Enumerable.Range(0, devices.Items.Count)
             .FirstOrDefault(i => devices.Items[i] is ComboBoxItem item && item.Tag is int index && index == _selectedInputDeviceIndex);
         devices.SelectedIndex = selected;
@@ -1047,7 +1047,7 @@ rmdir /S /Q "{tempRoot}"
         var testStatus = new TextBlock { Text = "Нажми «Начать проверку» и произнеси несколько слов.", Foreground = Brushes.LightGray, FontSize = 11, Margin = new Thickness(0, 8, 0, 10) };
         soundPanel.Children.Add(testStatus);
         var testButton = new Button { Content = "Начать проверку", Padding = new Thickness(12, 7, 12, 7), HorizontalAlignment = HorizontalAlignment.Left };
-        WaveInEvent? testInput = null;
+        WaveIn? testInput = null;
         testButton.Click += (_, _) =>
         {
             if (testInput != null)
@@ -1067,7 +1067,7 @@ rmdir /S /Q "{tempRoot}"
             }
             try
             {
-                testInput = new WaveInEvent { DeviceNumber = deviceIndex, WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50, NumberOfBuffers = 3 };
+                testInput = new WaveIn { DeviceNumber = deviceIndex, WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50, NumberOfBuffers = 3 };
                 testInput.DataAvailable += (_, args) =>
                 {
                     if (args.BytesRecorded < 2) return;
@@ -1158,7 +1158,7 @@ rmdir /S /Q "{tempRoot}"
         {
             if (File.Exists(InputDeviceFilePath) &&
                 int.TryParse(File.ReadAllText(InputDeviceFilePath).Trim(), out var index) &&
-                index >= 0 && index < WaveInEvent.DeviceCount)
+                index >= 0 && index < WaveIn.DeviceCount)
                 return index;
         }
         catch { }
