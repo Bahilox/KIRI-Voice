@@ -152,6 +152,16 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                         WebSocketMessageType.Text, context.RequestAborted);
                     continue;
                 }
+                if (text.StartsWith("PROFILE|", StringComparison.Ordinal))
+                {
+                    var profileName = text[8..];
+                    if (profileName.Length > 32) continue;
+                    profileName = profileName.Replace("|", "");
+                    await BroadcastAsync(room, userId,
+                        Encoding.UTF8.GetBytes($"PROFILE|{userId}|{profileName}"),
+                        WebSocketMessageType.Text, context.RequestAborted);
+                    continue;
+                }
             }
             await BroadcastAsync(room, userId, payload, result.MessageType, context.RequestAborted);
         }
