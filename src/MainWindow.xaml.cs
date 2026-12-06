@@ -14,7 +14,6 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using NAudio.Wave;
-using System.Runtime.InteropServices;
 using System.Windows.Threading;
 
 namespace KiriVoice;
