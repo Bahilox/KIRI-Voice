@@ -364,7 +364,6 @@ public sealed class WebRtcPeerService : IAsyncDisposable
                 var format = new WaveFormat(sampleRate, 16, channels);
                 peer.SystemAudioBuffer = new BufferedWaveProvider(format)
                 {
-                    BufferDuration = TimeSpan.FromSeconds(2),
                     DiscardOnBufferOverflow = true,
                     ReadFully = true
                 };
