@@ -556,8 +556,9 @@ rmdir /S /Q "{tempRoot}"
                 _relaySocket = null;
                 Dispatcher.Invoke(() =>
                 {
-                    NetworkStatusText.Text = "в—Џ  Не подключён";
-                    NetworkStatusText.Foreground = System.Windows.Media.Brushes.Orange;
+                    NetworkStatusText.Text = _presenceSocket?.State == WebSocketState.Open ? "● На связи" : "● Не подключён";
+                    NetworkStatusText.Foreground = _presenceSocket?.State == WebSocketState.Open ? Brushes.LightGreen : Brushes.Orange;
+                    ProfileStatusText.Text = _presenceSocket?.State == WebSocketState.Open ? "Готов принимать звонки" : "Не в сети";
                     CallStatusText.Text = "Соединение с сервером закрыто";
                 });
             }
@@ -816,7 +817,7 @@ rmdir /S /Q "{tempRoot}"
     private void AddParticipantFriendButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button button && button.Tag is string id)
-            AddFriendByCode(id, FindFriendName(id) ?? id[..Math.Min(8, id.Length)]);
+            AddFriendByCode(id, _participantNames.TryGetValue(id, out var participantName) ? participantName : id[..Math.Min(8, id.Length)]);
     }
 
     private void AddFriendByCode(string rawCode, string? suggestedName = null)
@@ -967,6 +968,8 @@ rmdir /S /Q "{tempRoot}"
             _profileName = value;
             ProfileNameText.Text = value;
             UserNameBox.Text = value;
+            _participantNames[_friendCode] = value;
+            RefreshParticipants();
             dialog.DialogResult = true;
             dialog.Close();
         };
@@ -1050,6 +1053,9 @@ rmdir /S /Q "{tempRoot}"
     protected override void OnClosed(EventArgs e)
     {
         DisconnectButton_Click(this, new RoutedEventArgs());
+        try { _presenceSocket?.Abort(); } catch { }
+        _presenceSocket?.Dispose();
+        _presenceSocket = null;
         base.OnClosed(e);
     }
 }
