@@ -217,6 +217,15 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                     }
                     continue;
                 }
+                if (text.StartsWith("FILE|", StringComparison.Ordinal))
+                {
+                    // Stamp the connection ID; never trust a sender supplied in the payload.
+                    if (text.Length <= 40 * 1024)
+                        await BroadcastAsync(room, userId,
+                            Encoding.UTF8.GetBytes($"FILE|{userId}|{text[5..]}"),
+                            WebSocketMessageType.Text, context.RequestAborted);
+                    continue;
+                }
                 if (text.StartsWith("CHAT|", StringComparison.Ordinal))
                 {
                     var chatText = text[5..];

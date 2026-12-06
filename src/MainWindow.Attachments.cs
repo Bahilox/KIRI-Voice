@@ -1,0 +1,195 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+
+namespace KiriVoice;
+public partial class MainWindow
+{
+    private string? _pendingAttachment;
+    private bool _sendingMessage;
+
+    private void AttachFile_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new OpenFileDialog { Title = "Выбрать фото или файл", Filter = "Все файлы|*.*", CheckFileExists = true };
+        if (picker.ShowDialog(this) != true) return;
+        try
+        {
+            var info = new FileInfo(picker.FileName);
+            if (info.Length > AttachmentStore.MaxFileSize) throw new IOException("Максимум 25 МБ на файл.");
+            _pendingAttachment = info.FullName;
+            AttachmentNameText.Text = $"{info.Name} · {FormatFileSize(info.Length)}";
+            AttachmentPreviewImage.Source = LoadAttachmentImage(info.FullName);
+            AttachmentPreviewImage.Visibility = AttachmentPreviewImage.Source == null ? Visibility.Collapsed : Visibility.Visible;
+            AttachmentPreviewPanel.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex) { StatusText.Text = "Не удалось прикрепить файл: " + ex.Message; }
+    }
+
+    private void RemoveAttachment_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sendingMessage) return;
+        _pendingAttachment = null;
+        AttachmentPreviewImage.Source = null;
+        AttachmentPreviewPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void ChatInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+        { e.Handled = true; SendChatButton_Click(sender, new RoutedEventArgs()); }
+    }
+
+    private async void SendChatButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sendingMessage) return;
+        var message = ChatInputBox.Text.Trim();
+        var file = _pendingAttachment;
+        if (message.Length == 0 && file == null) return;
+        var socket = _relaySocket;
+        if (socket?.State != WebSocketState.Open) { StatusText.Text = "Сначала подключись к комнате."; return; }
+        if (message.Length > 4000) { StatusText.Text = "Максимум 4000 символов в сообщении."; return; }
+        _sendingMessage = true;
+        SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = false;
+        try
+        {
+            if (message.Length > 0)
+            {
+                await SendAttachmentWireAsync(socket, "CHAT|" + message);
+                AddChatMessage(_profileName, message);
+                ChatInputBox.Clear();
+            }
+            if (file != null)
+            {
+                await SendAttachmentAsync(socket, file);
+                _pendingAttachment = null;
+                AttachmentPreviewImage.Source = null;
+                AttachmentPreviewPanel.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch (Exception ex) { StatusText.Text = "Не удалось отправить: " + ex.Message; }
+        finally
+        {
+            _sendingMessage = false;
+            SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = true;
+        }
+    }
+
+    private async Task SendAttachmentWireAsync(ClientWebSocket socket, string text)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await _relaySendLock.WaitAsync(timeout.Token);
+        try
+        {
+            if (!ReferenceEquals(socket, _relaySocket) || socket.State != WebSocketState.Open)
+                throw new IOException("Соединение прервано. Вложение можно отправить повторно.");
+            await socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, timeout.Token);
+        }
+        finally { _relaySendLock.Release(); }
+    }
+
+    private async Task SendAttachmentAsync(ClientWebSocket socket, string sourcePath)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        string? localPath = null;
+        Task Send(AttachmentStore.Packet packet) => SendAttachmentWireAsync(socket, "FILE|" + JsonSerializer.Serialize(packet));
+        try
+        {
+            await using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, AttachmentStore.ChunkSize, true);
+            if (source.Length > AttachmentStore.MaxFileSize) throw new IOException("Максимум 25 МБ на файл.");
+            var name = AttachmentStore.SafeName(Path.GetFileName(sourcePath));
+            localPath = AttachmentStore.NewPath(name) + ".partial";
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await Send(new("begin", id, name, source.Length));
+            await using (var copy = new FileStream(localPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, AttachmentStore.ChunkSize, true))
+            {
+                var buffer = new byte[AttachmentStore.ChunkSize];
+                int count;
+                long sent = 0;
+                while ((count = await source.ReadAsync(buffer)) > 0)
+                {
+                    hash.AppendData(buffer, 0, count);
+                    await copy.WriteAsync(buffer.AsMemory(0, count));
+                    await Send(new("chunk", id, Data: Convert.ToBase64String(buffer, 0, count)));
+                    sent += count;
+                    StatusText.Text = $"Отправка {name}: {sent * 100 / Math.Max(1, source.Length)}%";
+                }
+            }
+            var finalPath = localPath[..^8];
+            File.Move(localPath, finalPath);
+            localPath = finalPath;
+            await Send(new("end", id, Data: Convert.ToHexString(hash.GetHashAndReset())));
+            AddAttachmentMessage(_profileName, new(name, finalPath, source.Length));
+            localPath = null;
+            StatusText.Text = "Вложение передано серверу для участников комнаты.";
+        }
+        catch
+        {
+            try { await Send(new("cancel", id)); } catch { }
+            throw;
+        }
+        finally { if (localPath != null) { try { File.Delete(localPath); } catch { } } }
+    }
+
+    private static string FormatFileSize(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1048576d:0.##} МБ" : $"{bytes / 1024d:0.##} КБ";
+    private static BitmapImage? LoadAttachmentImage(string path)
+    {
+        if (!new[] { ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp" }.Contains(Path.GetExtension(path).ToLowerInvariant())) return null;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var image = new BitmapImage();
+            image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad;
+            image.DecodePixelWidth = 480; image.StreamSource = stream; image.EndInit(); image.Freeze();
+            return image;
+        }
+        catch { return null; }
+    }
+
+    private void AddAttachmentMessage(string sender, AttachmentStore.SavedFile file)
+    {
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = _participantNames.GetValueOrDefault(sender, sender), Foreground = Brushes.LightSteelBlue, FontSize = 11 });
+        var preview = LoadAttachmentImage(file.Path);
+        if (preview != null) stack.Children.Add(new Image { Source = preview, MaxHeight = 240, MaxWidth = 400, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 6) });
+        stack.Children.Add(new TextBlock { Text = $"{file.Name} · {FormatFileSize(file.Size)}", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White });
+        var show = new Button { Content = "Показать в папке", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 6, 0, 0) };
+        show.Click += (_, _) => ShowDownloads(File.Exists(file.Path) ? file.Path : null);
+        stack.Children.Add(show);
+        ChatMessagesPanel.Children.Add(new Border { Child = stack, Background = new SolidColorBrush(Color.FromRgb(43, 47, 57)), CornerRadius = new CornerRadius(10), Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 8) });
+        ChatScrollViewer.ScrollToEnd();
+    }
+
+    private void ShowDownloads(string? path = null)
+    {
+        try
+        {
+            Directory.CreateDirectory(AttachmentStore.DownloadDirectory);
+            var process = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            if (path == null) process.ArgumentList.Add(AttachmentStore.DownloadDirectory);
+            else { process.ArgumentList.Add("/select,"); process.ArgumentList.Add(path); }
+            Process.Start(process);
+        }
+        catch (Exception ex) { MessageBox.Show(this, "Не удалось открыть папку: " + ex.Message, "Хранилище"); }
+    }
+
+    private TabItem CreateStorageTab()
+    {
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(new TextBlock { Text = "Фото и файлы", FontWeight = FontWeights.Bold, Foreground = Brushes.White });
+        panel.Children.Add(new TextBlock { Text = AttachmentStore.DownloadDirectory, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 10, 0, 10) });
+        panel.Children.Add(new TextBlock { Text = "Полученные файлы и копии отправленных сохраняются здесь. Удаляй ненужные файлы в этой папке, чтобы освободить место. Автозагрузка — до 1 ГБ; один файл — до 25 МБ.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+        var open = new Button { Content = "Показать локальные файлы", Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 12, 0, 0) };
+        open.Click += (_, _) => ShowDownloads();
+        panel.Children.Add(open);
+        return new TabItem { Header = "Хранилище", Content = panel };
+    }
+}

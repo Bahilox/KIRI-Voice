@@ -529,6 +529,7 @@ rmdir /S /Q "{tempRoot}"
 
     private async Task ReceiveRelayMessagesAsync(ClientWebSocket socket)
     {
+        using var attachments = new AttachmentStore();
         var buffer = new byte[16 * 1024];
         try
         {
@@ -541,6 +542,7 @@ rmdir /S /Q "{tempRoot}"
                     result = await socket.ReceiveAsync(buffer, CancellationToken.None);
                     if (result.MessageType == WebSocketMessageType.Close)
                         return;
+                    if (message.Length + result.Count > 64 * 1024) throw new InvalidDataException("Слишком большое сообщение сервера.");
                     message.Write(buffer, 0, result.Count);
                 }
                 while (!result.EndOfMessage);
@@ -635,6 +637,21 @@ rmdir /S /Q "{tempRoot}"
                         catch (FormatException) { }
                     }
                 }
+                else if (text.StartsWith("FILE|"))
+                {
+                    var separator = text.IndexOf('|', 5);
+                    if (separator > 5)
+                    {
+                        var senderId = text[5..separator];
+                        try
+                        {
+                            var saved = attachments.Receive(senderId, text[(separator + 1)..]);
+                            if (saved != null) Dispatcher.Invoke(() => AddAttachmentMessage(senderId, saved));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException or ArgumentException)
+                        { Dispatcher.Invoke(() => StatusText.Text = "Не удалось получить вложение: " + ex.Message); }
+                    }
+                }
                 else if (text.StartsWith("CHAT|"))
                 {
                     var first = text.IndexOf('|', 5);
@@ -663,6 +680,7 @@ rmdir /S /Q "{tempRoot}"
                 {
                     Dispatcher.Invoke(() =>
                     {
+                        attachments.Cancel(text[6..]);
                         _roomParticipants.Remove(text[6..]);
                         if (_currentRoomHostId == text[6..]) _currentRoomHostId = "";
                         _participantNames.Remove(text[6..]);
@@ -1732,6 +1750,7 @@ rmdir /S /Q "{tempRoot}"
         soundPanel.Children.Add(testButton);
         tabs.Items.Add(new TabItem { Header = "Микрофон", Content = soundPanel });
 
+        tabs.Items.Add(CreateStorageTab());
         var root = new DockPanel();
         DockPanel.SetDock(tabs, Dock.Top);
         root.Children.Add(tabs);
@@ -1948,25 +1967,6 @@ rmdir /S /Q "{tempRoot}"
             card.Child = stack;
             ParticipantsCenterPanel.Children.Add(card);
         }
-    }
-
-    private async void SendChatButton_Click(object sender, RoutedEventArgs e)
-    {
-        var message = ChatInputBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(message)) return;
-        if (_relaySocket?.State != WebSocketState.Open) { StatusText.Text = "Сначала подключись к голосовой комнате."; return; }
-        if (message.Length > 4000) { StatusText.Text = "Сообщение слишком длинное (максимум 4000 символов)."; return; }
-        var payload = Encoding.UTF8.GetBytes("CHAT|" + message);
-        await _relaySendLock.WaitAsync();
-        try
-        {
-            if (_relaySocket?.State == WebSocketState.Open)
-                await _relaySocket.SendAsync(payload, WebSocketMessageType.Text, true, CancellationToken.None);
-            AddChatMessage(_profileName, message);
-            ChatInputBox.Clear();
-        }
-        catch (Exception ex) { StatusText.Text = "Не удалось отправить сообщение: " + ex.Message; }
-        finally { _relaySendLock.Release(); }
     }
 
     private void AddChatMessage(string sender, string message)

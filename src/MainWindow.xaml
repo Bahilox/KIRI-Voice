@@ -221,18 +221,28 @@
                     <ScrollViewer x:Name="ChatScrollViewer" Grid.Row="0" VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="ChatMessagesPanel"/>
                     </ScrollViewer>
-                    <Grid Grid.Row="1" Margin="0,8,0,0">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBox x:Name="ChatInputBox" Grid.Column="0" Style="{StaticResource FieldStyle}" ToolTip="Напиши сообщение или вставь ссылку"/>
-                        <Button Grid.Column="1" Content="➤" Style="{StaticResource ControlButton}" Width="44" Margin="8,0,0,0" Click="SendChatButton_Click"/>
-                    </Grid>
+                    <Border Grid.Row="1" Margin="0,8,0,0" Background="#30323A" CornerRadius="16" Padding="8">
+                        <StackPanel>
+                            <DockPanel x:Name="AttachmentPreviewPanel" Visibility="Collapsed" Margin="8,4,8,8">
+                                <Button DockPanel.Dock="Right" Content="✕" Click="RemoveAttachment_Click" Style="{StaticResource ControlButton}" Width="32" Height="32" ToolTip="Убрать вложение"/>
+                                <Image x:Name="AttachmentPreviewImage" Width="56" Height="48" Stretch="Uniform" Margin="0,0,8,0"/>
+                                <TextBlock x:Name="AttachmentNameText" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
+                                <Button x:Name="AttachFileButton" Content="&#xE723;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource ControlButton}" Width="36" Height="36" ToolTip="Прикрепить фото или файл (до 25 МБ)" Click="AttachFile_Click"/>
+                                <TextBox x:Name="ChatInputBox" Grid.Column="1" Style="{StaticResource FieldStyle}" Background="Transparent" BorderThickness="0" MaxHeight="110" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" KeyDown="ChatInput_KeyDown" ToolTip="Напиши сообщение… Enter — отправить, Shift+Enter — новая строка"/>
+                                <Button x:Name="SendMessageButton" Grid.Column="2" Content="➤" Style="{StaticResource ControlButton}" Width="40" Height="36" Background="#5865F2" Click="SendChatButton_Click" ToolTip="Отправить"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Grid>
             <Border Grid.Row="3" Background="#202127" Padding="8,5" BorderBrush="#2D2F36" BorderThickness="0,1,0,0">
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock x:Name="StatusText" Text="Добавь друга или подключись по кодовому слову." Foreground="#A1A6B3" FontSize="10" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 4.7" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.1" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
         </Grid>
