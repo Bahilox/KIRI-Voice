@@ -47,16 +47,19 @@
                     <TextBlock Text="МОЙ ПРОФИЛЬ" Foreground="#858B99" FontSize="10" FontWeight="Bold" Margin="0,0,0,8"/>
                     <Border Background="#292D37" CornerRadius="10" Padding="10">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="40" Height="40" CornerRadius="20" ClipToBounds="True" Background="#495282" VerticalAlignment="Center" Margin="0,0,9,0">
+                                <Image x:Name="ProfileAvatarImage" Stretch="UniformToFill"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock x:Name="ProfileNameText" Text="Пользователь" FontSize="14" FontWeight="SemiBold"
                                            TextTrimming="CharacterEllipsis" Cursor="Hand" ToolTip="Нажми, чтобы скопировать ID друга"
                                            MouseLeftButtonUp="ProfileNameText_MouseLeftButtonUp"/>
                                 <TextBlock x:Name="ProfileStatusText" Text="Не в сети" FontSize="10" Foreground="#A1A6B3" Margin="0,2,0,0"/>
                             </StackPanel>
-                            <Button x:Name="ProfileMicButton" Grid.Column="1" Content="🎙" Style="{StaticResource IconButton}" Margin="5,0,5,0"
+                            <Button x:Name="ProfileMicButton" Grid.Column="2" Content="🎙" Style="{StaticResource IconButton}" Margin="5,0,5,0"
                                     ToolTip="Микрофон: красный — выключен, серый — включён" Click="MicrophoneButton_Click"/>
-                            <Button Grid.Column="2" Content="⚙" Style="{StaticResource IconButton}" ToolTip="Редактировать профиль" Click="ProfileSettingsButton_Click"/>
+                            <Button Grid.Column="3" Content="⚙" Style="{StaticResource IconButton}" ToolTip="Редактировать профиль" Click="ProfileSettingsButton_Click"/>
                         </Grid>
                     </Border>
                     <Border Background="#292D37" CornerRadius="8" Padding="8" Margin="0,8,0,0">
