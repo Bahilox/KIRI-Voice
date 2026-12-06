@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using NAudio.Wave;
 using SIPSorcery.Media;
 using SIPSorcery.Net;
 using SIPSorceryMedia.Windows;
@@ -18,6 +19,10 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         public AudioFormat? Format { get; set; }
         public int RemoteVolumePercent { get; set; } = 100;
         public RTCDataChannel? ScreenChannel { get; set; }
+        public RTCDataChannel? SystemAudioChannel { get; set; }
+        public WaveOutEvent? SystemAudioOutput { get; set; }
+        public BufferedWaveProvider? SystemAudioBuffer { get; set; }
+        public readonly object SystemAudioLock = new();
         public readonly ConcurrentQueue<RTCIceCandidateInit> PendingCandidates = new();
         public bool RemoteDescriptionSet;
     }
@@ -39,6 +44,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         }
     };
     private bool _disposed;
+    private WasapiLoopbackCapture? _systemAudioCapture;
 
     public event Action<string>? StatusChanged;
     public event Action<string, bool>? SpeakingChanged;
@@ -85,10 +91,19 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         });
         peer.ScreenChannel = screenChannelTask.GetAwaiter().GetResult();
         peer.ScreenChannel.onmessage += (_, _, data) => ScreenFrameReceived?.Invoke(remoteId, data);
+        var systemAudioChannelTask = pc.createDataChannel("kiri-system-audio", new RTCDataChannelInit
+        {
+            ordered = false,
+            maxRetransmits = 0
+        });
+        peer.SystemAudioChannel = systemAudioChannelTask.GetAwaiter().GetResult();
+        peer.SystemAudioChannel.onmessage += (_, _, data) => ReceiveSystemAudio(peer, data);
         pc.ondatachannel += channel =>
         {
             if (string.Equals(channel.label, "kiri-screen", StringComparison.Ordinal))
                 channel.onmessage += (_, _, data) => ScreenFrameReceived?.Invoke(remoteId, data);
+            else if (string.Equals(channel.label, "kiri-system-audio", StringComparison.Ordinal))
+                channel.onmessage += (_, _, data) => ReceiveSystemAudio(peer, data);
         };
         pc.addTrack(new MediaStreamTrack(audio.GetAudioSourceFormats(), MediaStreamStatusEnum.SendRecv));
         audio.OnAudioSourceEncodedSample += (duration, sample) =>
@@ -260,6 +275,110 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         }
     }
 
+    public void StartSystemAudioCapture()
+    {
+        if (_systemAudioCapture != null) return;
+        var capture = new WasapiLoopbackCapture();
+        if (capture.WaveFormat.Encoding != WaveFormatEncoding.IeeeFloat || capture.WaveFormat.BitsPerSample != 32)
+        {
+            capture.Dispose();
+            throw new NotSupportedException("Формат системного звука устройства не поддерживается.");
+        }
+
+        capture.DataAvailable += (_, args) =>
+        {
+            try
+            {
+                var source = args.Buffer;
+                var sampleCount = args.BytesRecorded / 4;
+                if (sampleCount == 0) return;
+                var packet = new byte[10 + sampleCount * 2];
+                packet[0] = (byte)'K';
+                packet[1] = (byte)'I';
+                packet[2] = (byte)'R';
+                packet[3] = (byte)'A';
+                BitConverter.TryWriteBytes(packet.AsSpan(4, 4), capture.WaveFormat.SampleRate);
+                BitConverter.TryWriteBytes(packet.AsSpan(8, 2), (short)capture.WaveFormat.Channels);
+                for (var i = 0; i < sampleCount; i++)
+                {
+                    var sample = BitConverter.ToSingle(source, i * 4);
+                    var pcm = (short)Math.Clamp((int)Math.Round(sample * short.MaxValue), short.MinValue, short.MaxValue);
+                    BitConverter.TryWriteBytes(packet.AsSpan(10 + i * 2, 2), pcm);
+                }
+
+                foreach (var peer in _peers.Values)
+                {
+                    try
+                    {
+                        if (peer.SystemAudioChannel?.IsOpened == true)
+                            peer.SystemAudioChannel.send(packet);
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex) { StatusChanged?.Invoke("Ошибка захвата системного звука: " + ex.Message); }
+        };
+        capture.RecordingStopped += (_, args) =>
+        {
+            if (args.Exception != null)
+                StatusChanged?.Invoke("Захват системного звука остановлен: " + args.Exception.Message);
+        };
+        _systemAudioCapture = capture;
+        capture.StartRecording();
+        StatusChanged?.Invoke("Передача системного звука включена.");
+    }
+
+    public void StopSystemAudioCapture()
+    {
+        var capture = _systemAudioCapture;
+        _systemAudioCapture = null;
+        if (capture == null) return;
+        try { capture.StopRecording(); } catch { }
+        capture.Dispose();
+        foreach (var peer in _peers.Values)
+        {
+            lock (peer.SystemAudioLock)
+            {
+                peer.SystemAudioOutput?.Stop();
+                peer.SystemAudioOutput?.Dispose();
+                peer.SystemAudioOutput = null;
+                peer.SystemAudioBuffer = null;
+            }
+        }
+        StatusChanged?.Invoke("Передача системного звука выключена.");
+    }
+
+    private void ReceiveSystemAudio(Peer peer, byte[] packet)
+    {
+        if (packet.Length <= 10 || packet[0] != 'K' || packet[1] != 'I' || packet[2] != 'R' || packet[3] != 'A')
+            return;
+        var sampleRate = BitConverter.ToInt32(packet, 4);
+        var channels = BitConverter.ToInt16(packet, 8);
+        if (sampleRate is < 8000 or > 192000 || channels is < 1 or > 2 || (packet.Length - 10) % 2 != 0)
+            return;
+
+        lock (peer.SystemAudioLock)
+        {
+            if (peer.SystemAudioBuffer == null)
+            {
+                var format = new WaveFormat(sampleRate, 16, channels);
+                peer.SystemAudioBuffer = new BufferedWaveProvider(format)
+                {
+                    BufferDuration = TimeSpan.FromSeconds(2),
+                    DiscardOnBufferOverflow = true,
+                    ReadFully = true
+                };
+                peer.SystemAudioOutput = new WaveOutEvent { DeviceNumber = _outputDeviceIndex };
+                peer.SystemAudioOutput.Init(peer.SystemAudioBuffer);
+                peer.SystemAudioOutput.Play();
+            }
+            if (peer.SystemAudioBuffer.WaveFormat.SampleRate != sampleRate ||
+                peer.SystemAudioBuffer.WaveFormat.Channels != channels)
+                return;
+            peer.SystemAudioBuffer.AddSamples(packet, 10, packet.Length - 10);
+        }
+    }
+
     public void SetDeafened(bool deafened) => _deafened = deafened;
 
     public void SetRemoteVolume(string participantId, int percent)
@@ -293,9 +412,12 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
         _microphoneEnabled = false;
+        StopSystemAudioCapture();
         foreach (var peer in _peers.Values)
         {
             peer.Connection.Close("application shutdown");
+            peer.SystemAudioOutput?.Stop();
+            peer.SystemAudioOutput?.Dispose();
             await peer.Audio.Close();
             peer.Encoder.Dispose();
         }
