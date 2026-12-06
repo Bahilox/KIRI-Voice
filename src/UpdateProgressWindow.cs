@@ -1,5 +1,3 @@
-[Reading 145 lines from start (total: 145 lines, 0 remaining)]
-
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
