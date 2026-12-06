@@ -11,11 +11,74 @@ app.MapGet("/", () => Results.Json(new
     name = "KIRI Voice Relay",
     status = "online",
     protocol = "WebSocket",
-    authentication = "room phrase hash",
+    authentication = "room phrase hash + private friend code",
     maxParticipantsPerRoom = 5
 }));
 
 const int MaxParticipantsPerRoom = 5;
+var onlineUsers = new ConcurrentDictionary<string, Peer>();
+
+app.Map("/presence/{userId}", async (HttpContext context, string userId) =>
+{
+    if (!context.WebSockets.IsWebSocketRequest)
+        return Results.BadRequest("WebSocket connection required.");
+    if (!IsFriendCode(userId))
+        return Results.BadRequest("Invalid friend code.");
+
+    using var socket = await context.WebSockets.AcceptWebSocketAsync();
+    var peer = new Peer(userId, socket);
+    if (!onlineUsers.TryAdd(userId, peer))
+    {
+        await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "This friend code is already online.", CancellationToken.None);
+        return Results.Empty;
+    }
+
+    await SendTextAsync(peer, $"READY|{userId}", context.RequestAborted);
+    var buffer = new byte[8 * 1024];
+    try
+    {
+        while (socket.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
+        {
+            using var message = new MemoryStream();
+            WebSocketReceiveResult result;
+            do
+            {
+                result = await socket.ReceiveAsync(buffer, context.RequestAborted);
+                if (result.MessageType == WebSocketMessageType.Close) break;
+                if (message.Length + result.Count > 8 * 1024)
+                {
+                    await socket.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Message limit is 8 KB.", CancellationToken.None);
+                    return Results.Empty;
+                }
+                message.Write(buffer, 0, result.Count);
+            } while (!result.EndOfMessage);
+
+            if (result.MessageType == WebSocketMessageType.Close) break;
+            if (result.MessageType != WebSocketMessageType.Text) continue;
+            var text = Encoding.UTF8.GetString(message.ToArray());
+            if (!text.StartsWith("CALL|", StringComparison.Ordinal)) continue;
+
+            var parts = text.Split('|', 4);
+            if (parts.Length != 4 || !IsFriendCode(parts[1]) || !IsRoomHash(parts[2])) continue;
+            var targetId = parts[1];
+            if (targetId == userId) continue;
+            var callerName = parts[3].Length <= 64 ? parts[3] : parts[3][..64];
+
+            if (onlineUsers.TryGetValue(targetId, out var target) && target.Socket.State == WebSocketState.Open)
+                await SendTextAsync(target, $"CALL|{userId}|{parts[2]}|{callerName}", context.RequestAborted);
+            else
+                await SendTextAsync(peer, $"OFFLINE|{targetId}", context.RequestAborted);
+        }
+    }
+    catch (OperationCanceledException) { }
+    catch (WebSocketException) { }
+    finally
+    {
+        onlineUsers.TryRemove(new KeyValuePair<string, Peer>(userId, peer));
+        peer.Dispose();
+    }
+    return Results.Empty;
+});
 var rooms = new ConcurrentDictionary<string, ConcurrentDictionary<string, Peer>>();
 
 app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, string userId) =>
@@ -112,6 +175,9 @@ static Task SendTextAsync(Peer peer, string text, CancellationToken token) =>
 
 static bool IsRoomHash(string value) =>
     value.Length == 64 && value.All(Uri.IsHexDigit);
+
+static bool IsFriendCode(string value) =>
+    value.Length == 32 && value.All(Uri.IsHexDigit);
 
 static bool IsSafeToken(string value) =>
     !string.IsNullOrWhiteSpace(value) && value.Length <= 64 &&
