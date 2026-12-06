@@ -25,6 +25,9 @@ public partial class MainWindow : Window
     private ClientWebSocket? _presenceSocket;
     private readonly SemaphoreSlim _presenceSendLock = new(1, 1);
     private string _friendCode = "";
+    private string? _availableUpdateVersion;
+    private string? _availableUpdateUrl;
+    private string? _availableUpdateDigest;
     private readonly List<FriendContact> _friends = new();
     private readonly Dictionary<string, string> _participantNames = new(StringComparer.OrdinalIgnoreCase);
     private VoiceChatService? _voiceChat;
@@ -46,7 +49,8 @@ public partial class MainWindow : Window
         _friends.AddRange(LoadFriends());
         ProfileNameText.Text = _profileName;
         UserNameBox.Text = _profileName;
-        MyFriendCodeText.Text = _friendCode;
+        ProfileNameText.ToolTip = $"Нажми, чтобы скопировать ID: {_friendCode}";
+        UpdateMicrophoneAppearance();
         RefreshFriends();
         Loaded += async (_, _) =>
         {
@@ -60,7 +64,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("KIRI-Voice-Updater");
             var json = await http.GetStringAsync("https://api.github.com/repos/Bahilox/KIRI-Voice/releases/latest");
             using var doc = JsonDocument.Parse(json);
@@ -81,11 +85,42 @@ public partial class MainWindow : Window
                 !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
                 return;
 
-            var answer = MessageBox.Show(
-                $"Доступно обновление KIRI Voice {remoteVersionText}.\nУстановленная версия: {currentVersion}.\n\nОбновить сейчас?",
-                "Обновление KIRI Voice", MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (answer != MessageBoxResult.Yes) return;
+            _availableUpdateVersion = remoteVersionText;
+            _availableUpdateUrl = downloadUrl;
+            _availableUpdateDigest = digest;
+            UpdateBannerTitle.Text = $"Доступно обновление KIRI Voice {_availableUpdateVersion}";
+            UpdateBannerDetails.Text = $"Установлена версия {currentVersion}. Обновление можно установить сейчас или позже.";
+            UpdateBanner.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Не удалось проверить обновления: {ex.Message}";
+        }
+    }
 
+    private async void InstallUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_availableUpdateVersion) ||
+            string.IsNullOrWhiteSpace(_availableUpdateUrl) ||
+            string.IsNullOrWhiteSpace(_availableUpdateDigest)) return;
+
+        UpdateBanner.Visibility = Visibility.Collapsed;
+        await InstallUpdateAsync();
+    }
+
+    private void DismissUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task InstallUpdateAsync()
+    {
+        var remoteVersionText = _availableUpdateVersion!;
+        var downloadUrl = _availableUpdateUrl!;
+        var digest = _availableUpdateDigest!;
+        try
+        {
+            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             var progress = new UpdateProgressWindow(remoteVersionText);
             progress.Show();
             progress.SetStage(0, "Проверка новой версии", "Релиз найден, подготовка загрузки...", 100, "Готово");
@@ -194,13 +229,10 @@ rmdir /S /Q "{tempRoot}"
             });
             Application.Current.Shutdown();
         }
+        }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                $"Не удалось проверить или установить обновление.\n{ex.Message}",
-                "Обновление KIRI Voice",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            StatusText.Text = $"Не удалось установить обновление: {ex.Message}";
         }
     }
 
@@ -393,6 +425,8 @@ rmdir /S /Q "{tempRoot}"
                 NetworkStatusText.Foreground = Brushes.LightGreen;
                 ProfileStatusText.Text = "В голосовой комнате";
                 ConnectedServerPanel.Visibility = Visibility.Visible;
+                DisconnectCallButton.Visibility = Visibility.Visible;
+                MainTabs.SelectedIndex = 1;
                 ConnectedServerNameText.Text = displayName;
                 ConnectedServerStatusText.Text = "Подключено · ожидаем участников";
                 PeerNameText.Text = $"Комната: {displayName}";
@@ -560,6 +594,10 @@ rmdir /S /Q "{tempRoot}"
                     NetworkStatusText.Foreground = _presenceSocket?.State == WebSocketState.Open ? Brushes.LightGreen : Brushes.Orange;
                     ProfileStatusText.Text = _presenceSocket?.State == WebSocketState.Open ? "Готов принимать звонки" : "Не в сети";
                     CallStatusText.Text = "Соединение с сервером закрыто";
+                    DisconnectCallButton.Visibility = Visibility.Collapsed;
+                    ConnectedServerPanel.Visibility = Visibility.Collapsed;
+                    _roomParticipants.Clear();
+                    RefreshParticipants();
                 });
             }
             socket.Dispose();
@@ -575,7 +613,8 @@ rmdir /S /Q "{tempRoot}"
         if (_localVoiceChat != null) { await _localVoiceChat.DisposeAsync(); _localVoiceChat = null; }
         if (_webrtc != null) { await _webrtc.DisposeAsync(); _webrtc = null; }
         _microphoneEnabled = false;
-        ProfileMicButton.Background = new SolidColorBrush(Color.FromRgb(48, 52, 62));
+        UpdateMicrophoneAppearance();
+        DisconnectCallButton.Visibility = Visibility.Collapsed;
         MicrophoneButton.Content = "Микрофон: выкл.";
         if (_voiceChat != null)
         {
@@ -595,6 +634,7 @@ rmdir /S /Q "{tempRoot}"
         NetworkStatusText.Foreground = Brushes.Orange;
         ProfileStatusText.Text = "Не в сети";
         ConnectedServerPanel.Visibility = Visibility.Collapsed;
+        DisconnectCallButton.Visibility = Visibility.Collapsed;
         _roomParticipants.Clear();
         RefreshParticipants();
         PeerNameText.Text = "Пока никто не подключён";
@@ -629,7 +669,7 @@ rmdir /S /Q "{tempRoot}"
                 _microphoneEnabled = true;
                 MicrophoneButton.Content = "Микрофон: вкл.";
                 MicrophoneButton.Background = Brushes.ForestGreen;
-                ProfileMicButton.Background = Brushes.ForestGreen;
+                UpdateMicrophoneAppearance();
                 StatusText.Text = "Микрофон включён. Для лучшего качества используй наушники.";
             }
             else
@@ -639,14 +679,14 @@ rmdir /S /Q "{tempRoot}"
                 else _voiceChat!.StopMicrophone();
                 _microphoneEnabled = false;
                 MicrophoneButton.Content = "Микрофон: выкл.";
-                MicrophoneButton.Background = new SolidColorBrush(Color.FromRgb(69, 74, 86));
-                ProfileMicButton.Background = new SolidColorBrush(Color.FromRgb(48, 52, 62));
+                UpdateMicrophoneAppearance();
                 StatusText.Text = "Микрофон выключен.";
             }
         }
         catch (Exception ex)
         {
             _microphoneEnabled = false;
+            UpdateMicrophoneAppearance();
             StatusText.Text = $"Не удалось включить микрофон: {ex.Message}";
         }
     }
@@ -940,6 +980,28 @@ rmdir /S /Q "{tempRoot}"
     {
         Directory.CreateDirectory(Path.GetDirectoryName(ProfileFilePath)!);
         File.WriteAllText(ProfileFilePath, value, Encoding.UTF8);
+    }
+
+    private void ProfileNameText_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        try
+        {
+            Clipboard.SetText(_friendCode);
+            StatusText.Text = "Твой ID друга скопирован.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Не удалось скопировать ID: {ex.Message}";
+        }
+    }
+
+    private void UpdateMicrophoneAppearance()
+    {
+        var brush = _microphoneEnabled
+            ? new SolidColorBrush(Color.FromRgb(105, 110, 122))
+            : new SolidColorBrush(Color.FromRgb(190, 55, 65));
+        ProfileMicButton.Background = brush;
+        MicrophoneButton.Background = brush;
     }
 
     private void ProfileSettingsButton_Click(object sender, RoutedEventArgs e)
