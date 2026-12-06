@@ -104,8 +104,14 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
         return Results.Empty;
     }
 
-    var existingIds = room.Keys.Where(id => id != userId).ToArray();
+    var existingPeers = room.Values.Where(existing => existing.UserId != userId).ToArray();
+    var existingIds = existingPeers.Select(existing => existing.UserId).ToArray();
     await SendTextAsync(peer, $"PEERS|{string.Join(",", existingIds)}", context.RequestAborted);
+    foreach (var existing in existingPeers)
+    {
+        if (existing.AvatarBytes is { Length: > 0 } avatar)
+            await SendTextAsync(peer, $"AVATAR|{existing.UserId}|{Convert.ToBase64String(avatar)}", context.RequestAborted);
+    }
     await BroadcastAsync(room, userId, Encoding.UTF8.GetBytes($"JOIN|{userId}"), WebSocketMessageType.Text, context.RequestAborted);
     var buffer = new byte[16 * 1024];
 
@@ -147,12 +153,22 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                 if (text.StartsWith("AVATAR|", StringComparison.Ordinal))
                 {
                     var separator = text.IndexOf('|', 7);
-                    if (separator > 7 && text[7..separator] == userId &&
-                        text.Length <= 60 * 1024 &&
-                        Convert.TryFromBase64String(text[(separator + 1)..], new byte[text.Length], out var written) &&
-                        written is > 0 and <= 45 * 1024)
+                    if (separator > 7 && text[7..separator] == userId && text.Length <= 60 * 1024)
                     {
-                        await BroadcastAsync(room, userId, payload, WebSocketMessageType.Text, context.RequestAborted);
+                        var encoded = text[(separator + 1)..];
+                        if (encoded.Length == 0)
+                        {
+                            peer.AvatarBytes = null;
+                            await BroadcastAsync(room, userId, payload, WebSocketMessageType.Text, context.RequestAborted);
+                            continue;
+                        }
+
+                        var decoded = new byte[45 * 1024];
+                        if (Convert.TryFromBase64String(encoded, decoded, out var written) && written is > 0 and <= 45 * 1024)
+                        {
+                            peer.AvatarBytes = decoded[..written];
+                            await BroadcastAsync(room, userId, payload, WebSocketMessageType.Text, context.RequestAborted);
+                        }
                     }
                     continue;
                 }
@@ -223,6 +239,7 @@ sealed class Peer(string userId, WebSocket socket) : IDisposable
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     public string UserId { get; } = userId;
     public WebSocket Socket { get; } = socket;
+    public byte[]? AvatarBytes { get; set; }
 
     public async Task SendAsync(byte[] payload, WebSocketMessageType type, CancellationToken token)
     {
