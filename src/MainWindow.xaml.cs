@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        RelayTokenBox.Password = DeviceCredentialStore.Load() ?? string.Empty;
         Loaded += async (_, _) => await CheckForUpdatesAsync();
     }
 
@@ -394,6 +395,7 @@ rmdir /S /Q "{tempRoot}"
             StatusText.Text = $"РџРѕРґРєР»СЋС‡Р°СЋСЃСЊ Рє СЃРµСЂРІРµСЂСѓ {serverUri.Host}...";
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
+            DeviceCredentialStore.Save(relayToken);
             _voiceChat = new VoiceChatService(socket);
 
             NetworkStatusText.Text = "в—Џ  РџРѕРґРєР»СЋС‡РµРЅРѕ Рє РёРЅС‚РµСЂРЅРµС‚-СЃРµСЂРІРµСЂСѓ";
