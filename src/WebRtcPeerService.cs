@@ -19,9 +19,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
 
     private readonly string _localId;
     private readonly Func<string, string, Task> _sendSignal;
-    private readonly int _audioInputDeviceIndex;
     private volatile bool _microphoneEnabled;
-    private readonly ConcurrentDictionary<string, System.Threading.Timer> _speakingTimers = new();
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
     private readonly RTCConfiguration _configuration = new()
     {
@@ -38,12 +36,14 @@ public sealed class WebRtcPeerService : IAsyncDisposable
     private readonly AudioEncoder _audioEncoder;
     private readonly int _inputDeviceIndex;
     private readonly Dictionary<string, bool> _speakingStates = new();
+    private readonly Dictionary<string, int> _remoteVoiceFrames = new();
+    private readonly Dictionary<string, int> _remoteSilenceFrames = new();
     private AudioFormat? _negotiatedFormat;
     private bool _localSpeaking;
     private int _localVoiceFrames;
     private int _localSilenceFrames;
 
-    public WebRtcPeerService(string localId, Func<string, string, Task> sendSignal, int inputDeviceIndex = 0)
+    public WebRtcPeerService(string localId, Func<string, string, Task> sendSignal, int inputDeviceIndex = -1)
     {
         _localId = localId;
         _sendSignal = sendSignal;
@@ -182,15 +182,24 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             {
                 _localSpeaking = next;
                 SpeakingChanged?.Invoke(_localId, next);
+                foreach (var peerId in _peers.Keys)
+                    _ = _sendSignal(peerId, next ? "VAD|1" : "VAD|0");
             }
             return;
         }
 
+        int voices = _remoteVoiceFrames.TryGetValue(participantId, out var v) ? v : 0;
+        int silences = _remoteSilenceFrames.TryGetValue(participantId, out var silence) ? silence : 0;
+        if (voiceDetected) { voices++; silences = 0; }
+        else { silences++; voices = 0; }
+        _remoteVoiceFrames[participantId] = voices;
+        _remoteSilenceFrames[participantId] = silences;
         var current = _speakingStates.TryGetValue(participantId, out var state) && state;
-        if (current != voiceDetected)
+        var next = current ? silences < 9 : voices >= 3;
+        if (current != next)
         {
-            _speakingStates[participantId] = voiceDetected;
-            SpeakingChanged?.Invoke(participantId, voiceDetected);
+            _speakingStates[participantId] = next;
+            SpeakingChanged?.Invoke(participantId, next);
         }
     }
 
@@ -216,8 +225,6 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
         _microphoneEnabled = false;
-        foreach (var timer in _speakingTimers.Values) timer.Dispose();
-        _speakingTimers.Clear();
         foreach (var peer in _peers.Values)
         {
             peer.Connection.Close("application shutdown");
