@@ -55,7 +55,7 @@ jobs:
           Allow the app through Windows Firewall for private networks if prompted.
 
           INTERNET VOICE CHAT
-          Connect both computers to the same Render relay URL and room. Enter the relay access token on first connection; it is stored encrypted for the current Windows user. Voice audio is relayed over WebSocket.
+          Connect both computers to the same Render signaling URL and enter the same room phrase. No relay token is required. The phrase is normalized and SHA-256 hashed locally; the plain phrase is not sent to Render. Voice audio is sent directly over WebRTC when NAT traversal succeeds.
           "@ | Set-Content -Path "publish/ИНСТРУКЦИЯ.txt" -Encoding UTF8
           Compress-Archive -Path "publish/*" -DestinationPath $zip -CompressionLevel Optimal
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -78,7 +78,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: KIRI Voice ${{ steps.version.outputs.version }}
           body: |
-            KIRI Voice 0.4.0 — экспериментальный прямой WebRTC-звонок с сигнализацией через Render.
+            KIRI Voice 0.4.1 — вход в комнату по любой общей фразе, без ручного ключа Render.
 
             - Добавлен WebRTC audio peer-to-peer с STUN/ICE.
             - Render используется для сигнализации SDP/ICE; аудио по WebRTC не пересылается через Render.
