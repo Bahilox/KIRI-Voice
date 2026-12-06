@@ -45,6 +45,10 @@ public partial class MainWindow : Window
     private DispatcherTimer? _screenShareTimer;
     private ScreenShareSource? _screenShareSource;
     private bool _systemAudioShareEnabled;
+    private DispatcherTimer? _hostPingTimer;
+    private string _currentRoomHostId = "";
+    private string _roomHostMode = "auto";
+    private long _lastHostPingTicks;
     private Window? _screenViewerWindow;
     private Image? _screenViewerImage;
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
@@ -469,6 +473,7 @@ rmdir /S /Q "{tempRoot}"
                 RoomIdBox.Text = "";
                 RefreshParticipants();
             });
+            StartHostQualityMonitor();
             _ = ReceiveRelayMessagesAsync(socket);
         }
         catch (Exception ex)
@@ -549,6 +554,28 @@ rmdir /S /Q "{tempRoot}"
                         StatusText.Text = peers.Length == 0 ? "Комната создана. Ждём друзей." : $"Найдено участников: {peers.Length}. Создаём P2P-соединения.";
                     });
                 }
+                else if (text.StartsWith("PONG|"))
+                {
+                    if (long.TryParse(text[5..], out var sentTicks) && sentTicks == _lastHostPingTicks)
+                    {
+                        var rtt = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - sentTicks).TotalMilliseconds;
+                        await SendRoomTextAsync("HOST_METRIC|" + rtt.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+                        Dispatcher.BeginInvoke(new Action(() => UpdateHostStatus()));
+                    }
+                }
+                else if (text.StartsWith("HOST|"))
+                {
+                    var parts = text.Split('|', 3);
+                    if (parts.Length == 3)
+                    {
+                        Dispatcher.Invoke(() =>
+                        {
+                            _currentRoomHostId = parts[1];
+                            _roomHostMode = parts[2] == "manual" ? "manual" : "auto";
+                            UpdateHostStatus();
+                        });
+                    }
+                }
                 else if (text.StartsWith("SIGNAL|"))
                 {
                     var first = text.IndexOf('|', 7);
@@ -626,6 +653,7 @@ rmdir /S /Q "{tempRoot}"
                     Dispatcher.Invoke(() =>
                     {
                         _roomParticipants.Remove(text[6..]);
+                        if (_currentRoomHostId == text[6..]) _currentRoomHostId = "";
                         _participantNames.Remove(text[6..]);
                         SetParticipantSpeaking(text[6..], false);
                         RefreshParticipants();
@@ -645,6 +673,9 @@ rmdir /S /Q "{tempRoot}"
         {
             if (ReferenceEquals(_relaySocket, socket))
             {
+                _hostPingTimer?.Stop();
+                _hostPingTimer = null;
+                _currentRoomHostId = "";
                 _relaySocket = null;
                 Dispatcher.Invoke(() =>
                 {
@@ -663,6 +694,90 @@ rmdir /S /Q "{tempRoot}"
         }
     }
 
+    private void StartHostQualityMonitor()
+    {
+        _hostPingTimer?.Stop();
+        _hostPingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _hostPingTimer.Tick += async (_, _) =>
+        {
+            if (_relaySocket?.State != WebSocketState.Open) return;
+            _lastHostPingTicks = DateTime.UtcNow.Ticks;
+            await SendRoomTextAsync("PING|" + _lastHostPingTicks);
+        };
+        _hostPingTimer.Start();
+        _ = SendRoomTextAsync("PING|" + (_lastHostPingTicks = DateTime.UtcNow.Ticks));
+    }
+
+    private void UpdateHostStatus()
+    {
+        var hostName = _participantNames.TryGetValue(_currentRoomHostId, out var name)
+            ? name : (_currentRoomHostId == _friendCode ? _profileName : _currentRoomHostId);
+        VoiceRoomSubtitleText.Text = string.IsNullOrEmpty(_currentRoomHostId)
+            ? "Выбор сервера комнаты..."
+            : $"Сервер комнаты: {hostName} · {(_roomHostMode == "auto" ? "авто" : "вручную")}";
+        HostSettingsButton.ToolTip = $"Сервер комнаты: {hostName}. Нажми для настроек.";
+    }
+
+    private void HostSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_relaySocket?.State != WebSocketState.Open) return;
+        var dialog = new Window
+        {
+            Title = "Управление сервером комнаты",
+            Width = 430,
+            Height = 390,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(32, 33, 39)),
+            Foreground = Brushes.White
+        };
+        var panel = new StackPanel { Margin = new Thickness(22) };
+        var currentName = _participantNames.TryGetValue(_currentRoomHostId, out var saved)
+            ? saved : (_currentRoomHostId == _friendCode ? _profileName : _currentRoomHostId);
+        panel.Children.Add(new TextBlock { Text = "Текущий координатор комнаты", Foreground = Brushes.LightGray, FontSize = 12 });
+        panel.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(_currentRoomHostId) ? "Определяется..." : currentName,
+            FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 5, 0, 15) });
+        panel.Children.Add(new TextBlock { Text = "Режим выбора", Foreground = Brushes.LightGray, FontSize = 12 });
+        var mode = new ComboBox { Margin = new Thickness(0, 6, 0, 14), Padding = new Thickness(7), Background = Brushes.White, Foreground = Brushes.Black };
+        mode.Items.Add(new ComboBoxItem { Content = "Автоматически — лучший ping до Render", Tag = "auto" });
+        mode.Items.Add(new ComboBoxItem { Content = "Вручную — выбрать участника", Tag = "manual" });
+        mode.SelectedIndex = _roomHostMode == "manual" ? 1 : 0;
+        panel.Children.Add(mode);
+        panel.Children.Add(new TextBlock { Text = "Назначить координатором", Foreground = Brushes.LightGray, FontSize = 12 });
+        var participants = new ComboBox { Margin = new Thickness(0, 6, 0, 16), Padding = new Thickness(7), Background = Brushes.White, Foreground = Brushes.Black };
+        foreach (var id in _roomParticipants)
+        {
+            var display = _participantNames.TryGetValue(id, out var participantName) ? participantName : id;
+            participants.Items.Add(new ComboBoxItem { Content = id == _friendCode ? display + " (вы)" : display, Tag = id });
+            if (id == _currentRoomHostId) participants.SelectedIndex = participants.Items.Count - 1;
+        }
+        panel.Children.Add(participants);
+        var note = new TextBlock
+        {
+            Text = "Автовыбор сравнивает задержку до сервера сигнализации Render. Это пока не измерение скорости отдачи и не перенос голосового трафика через выбранный ПК.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 0, 0, 14)
+        };
+        panel.Children.Add(note);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var apply = new Button { Content = "Применить", Padding = new Thickness(16, 8), Background = new SolidColorBrush(Color.FromRgb(88, 101, 242)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        apply.Click += async (_, _) =>
+        {
+            var selectedMode = (mode.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "auto";
+            await SendRoomTextAsync("HOST_MODE|" + selectedMode);
+            if (selectedMode == "manual" && participants.SelectedItem is ComboBoxItem item && item.Tag is string id)
+                await SendRoomTextAsync("HOST_SET|" + id);
+            dialog.Close();
+        };
+        var cancel = new Button { Content = "Закрыть", Padding = new Thickness(16, 8), Margin = new Thickness(8, 0, 0, 0) };
+        cancel.Click += (_, _) => dialog.Close();
+        buttons.Children.Add(apply);
+        buttons.Children.Add(cancel);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        dialog.ShowDialog();
+    }
+
     private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
     {
         try { _writer?.WriteLine("BYE"); } catch { }
@@ -671,6 +786,9 @@ rmdir /S /Q "{tempRoot}"
         _writer = null;
         if (_localVoiceChat != null) { await _localVoiceChat.DisposeAsync(); _localVoiceChat = null; }
         if (_webrtc != null) { await _webrtc.DisposeAsync(); _webrtc = null; }
+        _hostPingTimer?.Stop();
+        _hostPingTimer = null;
+        _currentRoomHostId = "";
         _microphoneEnabled = false;
         UpdateMicrophoneAppearance();
         DisconnectCallButton.Visibility = Visibility.Collapsed;
