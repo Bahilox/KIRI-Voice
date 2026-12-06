@@ -1,5 +1,7 @@
 # KIRI Voice
 
+**Current development version: 5.0**
+
 KIRI Voice is a Windows voice-chat client and a relay server, developed in one repository.
 
 ## Components
