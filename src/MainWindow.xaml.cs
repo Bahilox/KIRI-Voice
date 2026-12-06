@@ -1317,13 +1317,6 @@ rmdir /S /Q "{tempRoot}"
         }
     }
 
-    private void ScreenShareButton_Click(object sender, RoutedEventArgs e)
-    {
-        MessageBox.Show(this,
-            "Окно выбора источника демонстрации добавляется следующим этапом. Сейчас кнопка зарезервирована в панели звонка.",
-            "Демонстрация экрана", MessageBoxButton.OK, MessageBoxImage.Information);
-    }
-
     private static int LoadOutputDeviceIndex()
     {
         try
