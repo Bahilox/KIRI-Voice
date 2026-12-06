@@ -3,6 +3,7 @@ using System.Text.Json;
 using SIPSorcery.Media;
 using SIPSorcery.Net;
 using SIPSorceryMedia.Windows;
+using SIPSorceryMedia.Abstractions;
 
 namespace KiriVoice;
 
