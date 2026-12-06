@@ -20,7 +20,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         public int RemoteVolumePercent { get; set; } = 100;
         public RTCDataChannel? ScreenChannel { get; set; }
         public RTCDataChannel? SystemAudioChannel { get; set; }
-        public WaveOutEvent? SystemAudioOutput { get; set; }
+        public WaveOut? SystemAudioOutput { get; set; }
         public BufferedWaveProvider? SystemAudioBuffer { get; set; }
         public readonly object SystemAudioLock = new();
         public readonly ConcurrentQueue<RTCIceCandidateInit> PendingCandidates = new();
@@ -368,7 +368,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
                     DiscardOnBufferOverflow = true,
                     ReadFully = true
                 };
-                peer.SystemAudioOutput = new WaveOutEvent();
+                peer.SystemAudioOutput = new WaveOut();
                 if (_outputDeviceIndex >= 0)
                     peer.SystemAudioOutput.DeviceNumber = _outputDeviceIndex;
                 peer.SystemAudioOutput.Init(peer.SystemAudioBuffer);
