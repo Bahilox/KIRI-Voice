@@ -3,6 +3,7 @@ services:
     name: kiri-voice-relay
     runtime: docker
     plan: free
+    region: frankfurt
     dockerfilePath: ./Server/Dockerfile
     dockerContext: .
     healthCheckPath: /
