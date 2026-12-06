@@ -16,6 +16,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         public required WindowsAudioEndPoint Audio { get; init; }
         public required AudioEncoder Encoder { get; init; }
         public AudioFormat? Format { get; set; }
+        public int RemoteVolumePercent { get; set; } = 100;
         public readonly ConcurrentQueue<RTCIceCandidateInit> PendingCandidates = new();
         public bool RemoteDescriptionSet;
     }
@@ -89,10 +90,19 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         {
             if (media == SDPMediaTypesEnum.audio)
             {
-                audio.GotAudioRtp(remote, packet.Header.SyncSource, packet.Header.SequenceNumber,
-                    packet.Header.Timestamp, packet.Header.PayloadType, packet.Header.MarkerBit == 1, packet.Payload);
                 if (peer.Format != null)
+                {
+                    var pcm = encoder.DecodeAudio(packet.Payload, peer.Format.Value);
+                    var gain = peer.RemoteVolumePercent / 100.0;
+                    var pcmBytes = new byte[pcm.Length * 2];
+                    for (var i = 0; i < pcm.Length; i++)
+                    {
+                        var amplified = (short)Math.Clamp((int)Math.Round(pcm[i] * gain), short.MinValue, short.MaxValue);
+                        BitConverter.TryWriteBytes(pcmBytes.AsSpan(i * 2, 2), amplified);
+                    }
+                    audio.GotAudioSample(pcmBytes);
                     UpdateSpeaking(remoteId, MeasureVoice(encoder, packet.Payload, peer.Format.Value), false);
+                }
             }
         };
         pc.onicecandidate += candidate =>
@@ -204,6 +214,15 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             SpeakingChanged?.Invoke(participantId, nextRemote);
         }
     }
+
+    public void SetRemoteVolume(string participantId, int percent)
+    {
+        if (_peers.TryGetValue(participantId, out var peer))
+            peer.RemoteVolumePercent = Math.Clamp(percent, 0, 300);
+    }
+
+    public int GetRemoteVolume(string participantId) =>
+        _peers.TryGetValue(participantId, out var peer) ? peer.RemoteVolumePercent : 100;
 
     public async Task StartMicrophoneAsync()
     {
