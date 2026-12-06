@@ -1662,7 +1662,7 @@ rmdir /S /Q "{tempRoot}"
                 Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)),
                 Child = new Border { CornerRadius = new CornerRadius(29), ClipToBounds = true,
                     Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)), Child = avatarContent },
-                Cursor = participant == _friendCode ? Cursors.Arrow : System.Windows.Input.Cursors.Hand,
+                Cursor = participant == _friendCode ? System.Windows.Input.Cursors.Arrow : System.Windows.Input.Cursors.Hand,
                 ToolTip = participant == _friendCode ? null : "Нажми, чтобы настроить громкость"
             };
             if (participant != _friendCode)
