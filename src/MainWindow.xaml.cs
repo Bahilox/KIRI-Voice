@@ -1176,8 +1176,8 @@ rmdir /S /Q "{tempRoot}"
 
         if (_participantAvatarBorders.TryGetValue(participantId, out var avatar))
         {
-            avatar.BorderBrush = speaking ? new SolidColorBrush(Color.FromRgb(66, 210, 115)) : Brushes.Transparent;
-            avatar.BorderThickness = speaking ? new Thickness(3) : new Thickness(0);
+            avatar.BorderBrush = speaking ? Brushes.LimeGreen : new SolidColorBrush(Color.FromRgb(67, 72, 86));
+            avatar.BorderThickness = speaking ? new Thickness(3) : new Thickness(1);
         }
     }
 
