@@ -651,6 +651,276 @@ rmdir /S /Q "{tempRoot}"
     }
 
 
+
+    private static string LoadOrCreateFriendCode()
+    {
+        try
+        {
+            if (File.Exists(FriendCodeFilePath))
+            {
+                var existing = File.ReadAllText(FriendCodeFilePath).Trim();
+                if (existing.Length == 32 && existing.All(Uri.IsHexDigit)) return existing.ToLowerInvariant();
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(FriendCodeFilePath)!);
+            var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            File.WriteAllText(FriendCodeFilePath, code, Encoding.UTF8);
+            return code;
+        }
+        catch
+        {
+            return Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        }
+    }
+
+    private static List<FriendContact> LoadFriends()
+    {
+        try
+        {
+            if (!File.Exists(FriendsFilePath)) return new();
+            return JsonSerializer.Deserialize<List<FriendContact>>(File.ReadAllText(FriendsFilePath)) ?? new();
+        }
+        catch { return new(); }
+    }
+
+    private void SaveFriends()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FriendsFilePath)!);
+        File.WriteAllText(FriendsFilePath, JsonSerializer.Serialize(_friends, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+    }
+
+    private string? FindFriendName(string id) => _friends.FirstOrDefault(friend => friend.Id == id)?.Name;
+
+    private async Task ConnectPresenceAsync()
+    {
+        if (_presenceSocket?.State == WebSocketState.Open) return;
+        try
+        {
+            var address = RelayAddressBox.Text.Trim().TrimEnd('/');
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var baseUri)) return;
+            var builder = new UriBuilder(baseUri) { Path = "/presence/" + Uri.EscapeDataString(_friendCode) };
+            var socket = new ClientWebSocket();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            await socket.ConnectAsync(builder.Uri, timeout.Token);
+            _presenceSocket = socket;
+            NetworkStatusText.Text = "● На связи";
+            NetworkStatusText.Foreground = Brushes.LightGreen;
+            ProfileStatusText.Text = "Готов принимать звонки";
+            _ = ReceivePresenceMessagesAsync(socket);
+        }
+        catch (Exception ex)
+        {
+            NetworkStatusText.Text = "● Нет связи с сервером";
+            NetworkStatusText.Foreground = Brushes.Orange;
+            ProfileStatusText.Text = "Звонки по друзьям недоступны";
+            StatusText.Text = "Не удалось подключить список друзей: " + ex.Message;
+        }
+    }
+
+    private async Task ReceivePresenceMessagesAsync(ClientWebSocket socket)
+    {
+        var buffer = new byte[8 * 1024];
+        try
+        {
+            while (socket.State == WebSocketState.Open)
+            {
+                using var message = new MemoryStream();
+                WebSocketReceiveResult result;
+                do
+                {
+                    result = await socket.ReceiveAsync(buffer, CancellationToken.None);
+                    if (result.MessageType == WebSocketMessageType.Close) return;
+                    message.Write(buffer, 0, result.Count);
+                } while (!result.EndOfMessage);
+
+                var text = Encoding.UTF8.GetString(message.ToArray());
+                if (text.StartsWith("READY|"))
+                {
+                    Dispatcher.Invoke(() =>
+                    {
+                        NetworkStatusText.Text = "● На связи";
+                        NetworkStatusText.Foreground = Brushes.LightGreen;
+                        ProfileStatusText.Text = "Готов принимать звонки";
+                    });
+                }
+                else if (text.StartsWith("OFFLINE|"))
+                {
+                    Dispatcher.Invoke(() => StatusText.Text = "Друг сейчас не в сети. Позвонить не удалось.");
+                }
+                else if (text.StartsWith("CALL|"))
+                {
+                    var parts = text.Split('|', 4);
+                    if (parts.Length != 4) continue;
+                    var callerId = parts[1];
+                    var roomId = parts[2];
+                    var callerName = parts[3];
+                    var decision = await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_relaySocket != null)
+                        {
+                            MessageBox.Show(this, "Сначала заверши текущий звонок.", "Входящий звонок", MessageBoxButton.OK, MessageBoxImage.Information);
+                            return MessageBoxResult.No;
+                        }
+                        return MessageBox.Show(this, $"{callerName} звонит тебе.\n\nПринять звонок?", "Входящий звонок KIRI Voice", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                    });
+                    if (decision == MessageBoxResult.Yes)
+                        await JoinRoomAsync(roomId, "Звонок от " + callerName);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Dispatcher.Invoke(() => StatusText.Text = "Связь со списком друзей прервана: " + ex.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_presenceSocket, socket))
+            {
+                _presenceSocket = null;
+                Dispatcher.Invoke(() =>
+                {
+                    NetworkStatusText.Text = "● Не в сети";
+                    NetworkStatusText.Foreground = Brushes.Orange;
+                    ProfileStatusText.Text = "Нет связи для входящих звонков";
+                });
+            }
+            socket.Dispose();
+        }
+    }
+
+    private async Task SendPresenceTextAsync(string text)
+    {
+        var socket = _presenceSocket;
+        if (socket == null || socket.State != WebSocketState.Open)
+            throw new InvalidOperationException("Нет соединения со службой друзей. Попробуй переподключиться.");
+        var payload = Encoding.UTF8.GetBytes(text);
+        await _presenceSendLock.WaitAsync();
+        try
+        {
+            if (socket.State == WebSocketState.Open)
+                await socket.SendAsync(payload, WebSocketMessageType.Text, true, CancellationToken.None);
+        }
+        finally { _presenceSendLock.Release(); }
+    }
+
+    private void CopyFriendCodeButton_Click(object sender, RoutedEventArgs e)
+    {
+        Clipboard.SetText(_friendCode);
+        StatusText.Text = "Твой код друга скопирован. Отправь его знакомому.";
+    }
+
+    private void AddFriendButton_Click(object sender, RoutedEventArgs e)
+    {
+        AddFriendByCode(FriendCodeInput.Text);
+    }
+
+    private void AddParticipantFriendButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && button.Tag is string id)
+            AddFriendByCode(id, FindFriendName(id) ?? id[..Math.Min(8, id.Length)]);
+    }
+
+    private void AddFriendByCode(string rawCode, string? suggestedName = null)
+    {
+        var id = rawCode.Trim().ToLowerInvariant();
+        if (id.Length != 32 || !id.All(Uri.IsHexDigit))
+        {
+            StatusText.Text = "Код друга должен состоять из 32 шестнадцатеричных символов.";
+            return;
+        }
+        if (id == _friendCode)
+        {
+            StatusText.Text = "Это твой собственный код.";
+            return;
+        }
+        if (_friends.Any(friend => friend.Id == id))
+        {
+            StatusText.Text = "Этот друг уже есть в списке.";
+            return;
+        }
+
+        var name = suggestedName ?? id[..8];
+        var dialog = new Window { Title = "Имя друга", Width = 340, Height = 160,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this,
+            Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), Foreground = Brushes.White };
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(new TextBlock { Text = "Как его подписать?", Margin = new Thickness(0, 0, 0, 8) });
+        var nameBox = new TextBox { Text = name, Padding = new Thickness(8) };
+        panel.Children.Add(nameBox);
+        var save = new Button { Content = "Сохранить друга", Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 12, 0, 0), IsDefault = true };
+        save.Click += (_, _) =>
+        {
+            var label = nameBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(label) || label.Length > 32)
+            {
+                MessageBox.Show(dialog, "Имя должно содержать от 1 до 32 символов.");
+                return;
+            }
+            _friends.Add(new FriendContact(id, label));
+            try { SaveFriends(); }
+            catch (Exception ex) { _friends.RemoveAll(friend => friend.Id == id); MessageBox.Show(dialog, ex.Message); return; }
+            RefreshFriends();
+            RefreshParticipants();
+            FriendCodeInput.Clear();
+            dialog.Close();
+            StatusText.Text = $"Друг «{label}» сохранён.";
+        };
+        panel.Children.Add(save);
+        dialog.Content = panel;
+        dialog.ShowDialog();
+    }
+
+    private void RefreshFriends()
+    {
+        if (FriendsPanel == null) return;
+        FriendsPanel.Children.Clear();
+        foreach (var friend in _friends.OrderBy(friend => friend.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var row = new Border { Background = new SolidColorBrush(Color.FromRgb(41, 45, 55)),
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 6) };
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var label = new StackPanel();
+            label.Children.Add(new TextBlock { Text = friend.Name, Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold });
+            label.Children.Add(new TextBlock { Text = friend.Id[..8], Foreground = Brushes.Gray, FontSize = 9 });
+            Grid.SetColumn(label, 0);
+            grid.Children.Add(label);
+            var call = new Button { Content = "Позвонить", Tag = friend.Id, Padding = new Thickness(7, 5, 7, 5), FontSize = 10 };
+            call.Click += CallFriendButton_Click;
+            Grid.SetColumn(call, 1);
+            grid.Children.Add(call);
+            row.Child = grid;
+            FriendsPanel.Children.Add(row);
+        }
+        if (_friends.Count == 0)
+            FriendsPanel.Children.Add(new TextBlock { Text = "Пока нет друзей. Обменяйтесь кодами.", Foreground = Brushes.Gray, FontSize = 11, TextWrapping = TextWrapping.Wrap });
+    }
+
+    private async void CallFriendButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.Tag is not string targetId) return;
+        if (_relaySocket != null || _client != null || _listener != null || _localVoiceChat != null)
+        {
+            StatusText.Text = "Сначала заверши текущий звонок.";
+            return;
+        }
+        try
+        {
+            if (_presenceSocket?.State != WebSocketState.Open)
+                await ConnectPresenceAsync();
+            var roomId = Convert.ToHexString(SHA256.HashData(RandomNumberGenerator.GetBytes(32))).ToLowerInvariant();
+            var friendName = FindFriendName(targetId) ?? "друг";
+            await SendPresenceTextAsync($"CALL|{targetId}|{roomId}|{_profileName.Replace("|", "")}");
+            await JoinRoomAsync(roomId, "Звонок: " + friendName);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Не удалось начать звонок: " + ex.Message;
+        }
+    }
+
+    private sealed record FriendContact(string Id, string Name);
+
     private static string LoadProfileName()
     {
         try
@@ -713,21 +983,34 @@ rmdir /S /Q "{tempRoot}"
         ParticipantsCenterPanel.Children.Clear();
         foreach (var participant in _roomParticipants.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
-            ParticipantsSidePanel.Children.Add(new TextBlock { Text = "●  " + participant,
-                Foreground = participant == _profileName ? Brushes.LightGreen : Brushes.WhiteSmoke,
+            var displayName = _participantNames.TryGetValue(participant, out var savedName)
+                ? savedName : FindFriendName(participant) ?? participant[..Math.Min(8, participant.Length)];
+            ParticipantsSidePanel.Children.Add(new TextBlock { Text = "●  " + displayName,
+                Foreground = participant == _friendCode ? Brushes.LightGreen : Brushes.WhiteSmoke,
                 FontSize = 11, Margin = new Thickness(0, 2, 0, 2) });
             var card = new Border { Background = new SolidColorBrush(Color.FromRgb(43, 48, 62)),
-                CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(8), Width = 130 };
+                CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(8), Width = 140 };
             var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
             stack.Children.Add(new Border { Width = 58, Height = 58, CornerRadius = new CornerRadius(29),
                 Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)),
-                Child = new TextBlock { Text = string.IsNullOrWhiteSpace(participant) ? "?" : participant.Substring(0, 1).ToUpperInvariant(),
+                Child = new TextBlock { Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Substring(0, 1).ToUpperInvariant(),
                     FontSize = 25, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
-            stack.Children.Add(new TextBlock { Text = participant, Foreground = Brushes.White, FontSize = 12,
+            stack.Children.Add(new TextBlock { Text = displayName, Foreground = Brushes.White, FontSize = 12,
                 Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
-            stack.Children.Add(new TextBlock { Text = participant == _profileName ? "Вы" : "В комнате",
+            stack.Children.Add(new TextBlock { Text = participant == _friendCode ? "Вы" : "В комнате",
                 Foreground = Brushes.LightGreen, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center });
+            if (participant != _friendCode)
+            {
+                var addButton = new Button
+                {
+                    Content = _friends.Any(friend => friend.Id == participant) ? "Уже друг" : "Добавить в друзья",
+                    Tag = participant, Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(0, 8, 0, 0),
+                    IsEnabled = !_friends.Any(friend => friend.Id == participant)
+                };
+                addButton.Click += AddParticipantFriendButton_Click;
+                stack.Children.Add(addButton);
+            }
             card.Child = stack;
             ParticipantsCenterPanel.Children.Add(card);
         }
