@@ -67,6 +67,22 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
+                <StackPanel Grid.Row="2" Margin="0,18,0,10">
+                    <TextBlock Text="МОЙ КОД ДРУГА" Foreground="#858B99" FontSize="10" FontWeight="Bold" Margin="0,0,0,8"/>
+                    <Border Background="#292D37" CornerRadius="9" Padding="10">
+                        <StackPanel>
+                            <TextBlock x:Name="MyFriendCodeText" Text="Создаём код..." FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <Button Content="Копировать мой код" Style="{StaticResource ActionButton}" Margin="0,8,0,0" HorizontalAlignment="Left" Click="CopyFriendCodeButton_Click"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="ДОБАВИТЬ ДРУГА" Foreground="#858B99" FontSize="10" FontWeight="Bold" Margin="0,16,0,8"/>
+                    <TextBox x:Name="FriendCodeInput" Style="{StaticResource FieldStyle}" FontSize="11" ToolTip="Вставь код друга"/>
+                    <Button Content="Добавить по коду" Style="{StaticResource ActionButton}" Margin="0,7,0,0" HorizontalAlignment="Left" Click="AddFriendButton_Click"/>
+                    <TextBlock Text="МОИ ДРУЗЬЯ" Foreground="#858B99" FontSize="10" FontWeight="Bold" Margin="0,18,0,8"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="300">
+                        <StackPanel x:Name="FriendsPanel"/>
+                    </ScrollViewer>
+                </StackPanel>
                 <TextBlock Grid.Row="3" Text="KIRI Voice  •  версия 4.2" Foreground="#707684" FontSize="10"/>
             </Grid>
         </Border>
