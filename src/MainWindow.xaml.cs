@@ -1165,21 +1165,32 @@ rmdir /S /Q "{tempRoot}"
         {
             var displayName = _participantNames.TryGetValue(participant, out var savedName)
                 ? savedName : FindFriendName(participant) ?? participant[..Math.Min(8, participant.Length)];
-            ParticipantsSidePanel.Children.Add(new TextBlock { Text = "●  " + displayName,
-                Foreground = participant == _friendCode ? Brushes.LightGreen : Brushes.WhiteSmoke,
+            var speaking = _speakingParticipants.Contains(participant);
+            ParticipantsSidePanel.Children.Add(new TextBlock { Text = (speaking ? "●  " : "○  ") + displayName,
+                Foreground = speaking ? Brushes.LimeGreen : participant == _friendCode ? Brushes.LightGreen : Brushes.WhiteSmoke,
                 FontSize = 11, Margin = new Thickness(0, 2, 0, 2) });
             var card = new Border { Background = new SolidColorBrush(Color.FromRgb(43, 48, 62)),
                 CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(8), Width = 140 };
             var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-            stack.Children.Add(new Border { Width = 58, Height = 58, CornerRadius = new CornerRadius(29),
+            stack.Children.Add(new Border
+            {
+                Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Padding = new Thickness(3),
+                BorderThickness = speaking ? new Thickness(3) : new Thickness(1),
+                BorderBrush = speaking ? Brushes.LimeGreen : new SolidColorBrush(Color.FromRgb(67, 72, 86)),
                 Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)),
-                Child = new TextBlock { Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Substring(0, 1).ToUpperInvariant(),
-                    FontSize = 25, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
-                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+                Child = new Border
+                {
+                    CornerRadius = new CornerRadius(29),
+                    Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)),
+                    Child = new TextBlock { Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Substring(0, 1).ToUpperInvariant(),
+                        FontSize = 25, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                }
+            });
             stack.Children.Add(new TextBlock { Text = displayName, Foreground = Brushes.White, FontSize = 12,
                 Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
-            stack.Children.Add(new TextBlock { Text = participant == _friendCode ? "Вы" : "В комнате",
-                Foreground = Brushes.LightGreen, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center });
+            stack.Children.Add(new TextBlock { Text = participant == _friendCode ? (speaking ? "Вы говорите" : "Вы") : (speaking ? "Говорит" : "В комнате"),
+                Foreground = speaking ? Brushes.LimeGreen : Brushes.LightGreen, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center });
             if (participant != _friendCode)
             {
                 var addButton = new Button
