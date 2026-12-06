@@ -593,6 +593,120 @@ rmdir /S /Q "{tempRoot}"
         }
     }
 
+
+    private static string LoadProfileName()
+    {
+        try
+        {
+            if (File.Exists(ProfileFilePath))
+            {
+                var value = File.ReadAllText(ProfileFilePath, Encoding.UTF8).Trim();
+                if (!string.IsNullOrWhiteSpace(value)) return value;
+            }
+        }
+        catch { }
+        return "Пользователь";
+    }
+
+    private void SaveProfileName(string value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ProfileFilePath)!);
+        File.WriteAllText(ProfileFilePath, value, Encoding.UTF8);
+    }
+
+    private void ProfileSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Window { Title = "Редактировать профиль", Width = 360, Height = 190,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this, ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), Foreground = Brushes.White };
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(new TextBlock { Text = "Имя пользователя", Margin = new Thickness(0, 0, 0, 8), Foreground = Brushes.LightGray });
+        var nameBox = new TextBox { Text = _profileName, Padding = new Thickness(9),
+            Background = new SolidColorBrush(Color.FromRgb(23, 26, 33)), Foreground = Brushes.White };
+        panel.Children.Add(nameBox);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        var save = new Button { Content = "Сохранить", Padding = new Thickness(14, 7, 14, 7), IsDefault = true };
+        var cancel = new Button { Content = "Отмена", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
+        save.Click += (_, _) =>
+        {
+            var value = nameBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 32)
+            {
+                MessageBox.Show(dialog, "Имя должно содержать от 1 до 32 символов.", "Профиль", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            try { SaveProfileName(value); }
+            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Профиль"); return; }
+            _profileName = value;
+            ProfileNameText.Text = value;
+            UserNameBox.Text = value;
+            dialog.DialogResult = true;
+            dialog.Close();
+        };
+        buttons.Children.Add(save);
+        buttons.Children.Add(cancel);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        dialog.ShowDialog();
+    }
+
+    private void RefreshParticipants()
+    {
+        ParticipantsSidePanel.Children.Clear();
+        ParticipantsCenterPanel.Children.Clear();
+        foreach (var participant in _roomParticipants.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+        {
+            ParticipantsSidePanel.Children.Add(new TextBlock { Text = "●  " + participant,
+                Foreground = participant == _profileName ? Brushes.LightGreen : Brushes.WhiteSmoke,
+                FontSize = 11, Margin = new Thickness(0, 2, 0, 2) });
+            var card = new Border { Background = new SolidColorBrush(Color.FromRgb(43, 48, 62)),
+                CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(8), Width = 130 };
+            var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            stack.Children.Add(new Border { Width = 58, Height = 58, CornerRadius = new CornerRadius(29),
+                Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)),
+                Child = new TextBlock { Text = string.IsNullOrWhiteSpace(participant) ? "?" : participant.Substring(0, 1).ToUpperInvariant(),
+                    FontSize = 25, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+            stack.Children.Add(new TextBlock { Text = participant, Foreground = Brushes.White, FontSize = 12,
+                Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
+            stack.Children.Add(new TextBlock { Text = participant == _profileName ? "Вы" : "В комнате",
+                Foreground = Brushes.LightGreen, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center });
+            card.Child = stack;
+            ParticipantsCenterPanel.Children.Add(card);
+        }
+    }
+
+    private async void SendChatButton_Click(object sender, RoutedEventArgs e)
+    {
+        var message = ChatInputBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(message)) return;
+        if (_relaySocket?.State != WebSocketState.Open) { StatusText.Text = "Сначала подключись к голосовой комнате."; return; }
+        if (message.Length > 4000) { StatusText.Text = "Сообщение слишком длинное (максимум 4000 символов)."; return; }
+        var payload = Encoding.UTF8.GetBytes("CHAT|" + message);
+        await _relaySendLock.WaitAsync();
+        try
+        {
+            if (_relaySocket?.State == WebSocketState.Open)
+                await _relaySocket.SendAsync(payload, WebSocketMessageType.Text, true, CancellationToken.None);
+            AddChatMessage(_profileName, message);
+            ChatInputBox.Clear();
+        }
+        catch (Exception ex) { StatusText.Text = "Не удалось отправить сообщение: " + ex.Message; }
+        finally { _relaySendLock.Release(); }
+    }
+
+    private void AddChatMessage(string sender, string message)
+    {
+        var block = new Border { Background = new SolidColorBrush(Color.FromRgb(43, 47, 57)),
+            CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 5) };
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = sender, Foreground = new SolidColorBrush(Color.FromRgb(170, 179, 255)), FontSize = 10, FontWeight = FontWeights.SemiBold });
+        stack.Children.Add(new TextBlock { Text = message, Foreground = Brushes.WhiteSmoke, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        block.Child = stack;
+        ChatMessagesPanel.Children.Add(block);
+        ChatScrollViewer.ScrollToEnd();
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         DisconnectButton_Click(this, new RoutedEventArgs());
