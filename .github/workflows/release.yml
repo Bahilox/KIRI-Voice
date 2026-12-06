@@ -65,7 +65,7 @@ jobs:
             enabled = $true
             channel = "stable"
             version = $version
-            releaseNotes = "Исправлена кодировка русского интерфейса. Сохранены интернет-подключение, голосовой чат и защищённое хранение ключа на Windows."
+            releaseNotes = "Добавлен экспериментальный прямой WebRTC-звонок. Render используется только для сигнализации SDP/ICE; аудио передаётся напрямую, если NAT позволяет установить P2P."
             downloadUrl = $download
             sha256 = $hash
             publishedAt = (Get-Date).ToUniversalTime().ToString("o")
@@ -78,12 +78,12 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: KIRI Voice ${{ steps.version.outputs.version }}
           body: |
-            KIRI Voice 0.3.0 — добавлен локальный голосовой сервер для LAN.
+            KIRI Voice 0.4.0 — экспериментальный прямой WebRTC-звонок с сигнализацией через Render.
 
-            - Добавлен локальный голосовой сервер для нескольких участников в одной сети.
-            - Интернет-режим через Render Relay сохранён.
-            - Включение микрофона работает как в локальном, так и в интернет-режиме.
-            - Локальный режим пока рассчитан на одну LAN; для разных домов используйте Render Relay.
+            - Добавлен WebRTC audio peer-to-peer с STUN/ICE.
+            - Render используется для сигнализации SDP/ICE; аудио по WebRTC не пересылается через Render.
+            - Прямой режим пока экспериментальный; при ограничениях NAT соединение может не установиться.
+            - Локальный LAN-режим сохранён.
           draft: false
           prerelease: false
           files: |
