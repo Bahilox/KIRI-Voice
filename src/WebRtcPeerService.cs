@@ -79,9 +79,9 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         {
             StatusChanged?.Invoke($"WebRTC с {remoteId}: {state}");
             if (state == RTCPeerConnectionState.connected)
-                await audio.Start();
+                await audio.StartAudioSink();
             else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed)
-                await audio.Close();
+                await audio.CloseAudioSink();
         };
 
         if (!_peers.TryAdd(remoteId, peer))
@@ -122,6 +122,19 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             else
                 peer.PendingCandidates.Enqueue(ice);
         }
+    }
+
+
+    public async Task StartMicrophoneAsync()
+    {
+        foreach (var peer in _peers.Values)
+            await peer.Audio.StartAudio();
+    }
+
+    public async Task StopMicrophoneAsync()
+    {
+        foreach (var peer in _peers.Values)
+            await peer.Audio.PauseAudio();
     }
 
     public async ValueTask DisposeAsync()
