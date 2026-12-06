@@ -32,16 +32,15 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
         _listener = listener;
         _upstream = upstream;
         var format = new WaveFormat(48000, 16, 1);
-        _playback = new BufferedWaveProvider(format)
+        _playback = new BufferedWaveProvider(format, TimeSpan.FromSeconds(2))
         {
-            BufferDuration = TimeSpan.FromSeconds(2),
             DiscardOnBufferOverflow = true,
             ReadFully = true
         };
-        _output = new WaveOutEvent { DesiredLatency = 120, NumberOfBuffers = 3 };
+        _output = new WaveOut { BufferMilliseconds = 40, NumberOfBuffers = 3 };
         _output.Init(_playback);
         _output.Play();
-        _input = new WaveInEvent { WaveFormat = format, BufferMilliseconds = 20, NumberOfBuffers = 3 };
+        _input = new WaveIn { WaveFormat = format, BufferMilliseconds = 20, NumberOfBuffers = 3 };
         _input.DataAvailable += OnAudioCaptured;
 
         if (_listener != null)
