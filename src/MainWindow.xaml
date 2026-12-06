@@ -221,18 +221,26 @@
                     <ScrollViewer x:Name="ChatScrollViewer" Grid.Row="0" VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="ChatMessagesPanel"/>
                     </ScrollViewer>
-                    <Grid Grid.Row="1" Margin="0,8,0,0">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBox x:Name="ChatInputBox" Grid.Column="0" Style="{StaticResource FieldStyle}" ToolTip="Напиши сообщение или вставь ссылку"/>
-                        <Button Grid.Column="1" Content="➤" Style="{StaticResource ControlButton}" Width="44" Margin="8,0,0,0" Click="SendChatButton_Click"/>
-                    </Grid>
+                    <Border Grid.Row="1" Margin="0,8,0,0" Background="#303238" CornerRadius="24" Padding="14,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="36"/></Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="&#xE723;" FontFamily="Segoe MDL2 Assets" Foreground="#B5BAC1" FontSize="20" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            <TextBox x:Name="ChatInputBox" Grid.Column="1" Background="Transparent" BorderThickness="0" Foreground="#F2F3F5" CaretBrush="White" Padding="6,8" FontSize="14" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="120" VerticalScrollBarVisibility="Auto"/>
+                            <TextBlock Grid.Column="1" Text="Написать сообщение..." Foreground="#B5BAC1" Margin="6,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" FontSize="14">
+                                <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=ChatInputBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                            </TextBlock>
+                            <Button Grid.Column="2" Click="SendChatButton_Click" ToolTip="Отправить" Background="Transparent" BorderThickness="0" Cursor="Hand">
+                                <Button.Template><ControlTemplate TargetType="Button"><Border Background="Transparent" CornerRadius="16"><Path Data="M 2,2 L 22,12 L 2,22 L 6,12 Z M 6,12 L 22,12" Stroke="#B5BAC1" StrokeThickness="1.7" StrokeLineJoin="Round" Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate></Button.Template>
+                            </Button>
+                        </Grid>
+                    </Border>
                 </Grid>
             </Grid>
             <Border Grid.Row="3" Background="#202127" Padding="8,5" BorderBrush="#2D2F36" BorderThickness="0,1,0,0">
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock x:Name="StatusText" Text="Добавь друга или подключись по кодовому слову." Foreground="#A1A6B3" FontSize="10" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 4.7" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.0" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
         </Grid>
