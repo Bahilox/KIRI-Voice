@@ -1032,14 +1032,14 @@ rmdir /S /Q "{tempRoot}"
         var soundPanel = new StackPanel { Margin = new Thickness(16) };
         soundPanel.Children.Add(new TextBlock { Text = "УСТРОЙСТВО ВВОДА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 0, 8) });
         var devices = new ComboBox { Padding = new Thickness(8), MinWidth = 390 };
+        devices.Items.Add(new ComboBoxItem { Content = "Устройство по умолчанию Windows", Tag = -1 });
         for (var i = 0; i < WaveInEvent.DeviceCount; i++)
             devices.Items.Add(new ComboBoxItem { Content = WaveInEvent.GetCapabilities(i).ProductName, Tag = i });
-        if (devices.Items.Count == 0)
-            devices.Items.Add(new ComboBoxItem { Content = "Микрофоны не найдены", Tag = 0, IsEnabled = false });
         var selected = Enumerable.Range(0, devices.Items.Count)
             .FirstOrDefault(i => devices.Items[i] is ComboBoxItem item && item.Tag is int index && index == _selectedInputDeviceIndex);
         devices.SelectedIndex = selected;
         soundPanel.Children.Add(devices);
+        soundPanel.Children.Add(new TextBlock { Text = "Выбранное устройство будет использоваться в следующих звонках.", Foreground = Brushes.Gray, FontSize = 10, Margin = new Thickness(0, 6, 0, 0) });
 
         soundPanel.Children.Add(new TextBlock { Text = "ПРОВЕРКА МИКРОФОНА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.Gray, Margin = new Thickness(0, 22, 0, 8) });
         var level = new ProgressBar { Height = 14, Minimum = 0, Maximum = 100, Value = 0 };
@@ -1162,13 +1162,26 @@ rmdir /S /Q "{tempRoot}"
                 return index;
         }
         catch { }
-        return 0;
+        return -1;
+    }
+
+    private void SetParticipantSpeaking(string participantId, bool speaking)
+    {
+        if (speaking) _speakingParticipants.Add(participantId);
+        else _speakingParticipants.Remove(participantId);
+
+        if (_participantAvatarBorders.TryGetValue(participantId, out var avatar))
+        {
+            avatar.BorderBrush = speaking ? new SolidColorBrush(Color.FromRgb(66, 210, 115)) : Brushes.Transparent;
+            avatar.BorderThickness = speaking ? new Thickness(3) : new Thickness(0);
+        }
     }
 
     private void RefreshParticipants()
     {
         ParticipantsSidePanel.Children.Clear();
         ParticipantsCenterPanel.Children.Clear();
+        _participantAvatarBorders.Clear();
         foreach (var participant in _roomParticipants.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
             var displayName = _participantNames.TryGetValue(participant, out var savedName)
