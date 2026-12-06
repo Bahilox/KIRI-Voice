@@ -368,7 +368,9 @@ public sealed class WebRtcPeerService : IAsyncDisposable
                     DiscardOnBufferOverflow = true,
                     ReadFully = true
                 };
-                peer.SystemAudioOutput = new WaveOutEvent { DeviceNumber = _outputDeviceIndex };
+                peer.SystemAudioOutput = new WaveOutEvent();
+                if (_outputDeviceIndex >= 0)
+                    peer.SystemAudioOutput.DeviceNumber = _outputDeviceIndex;
                 peer.SystemAudioOutput.Init(peer.SystemAudioBuffer);
                 peer.SystemAudioOutput.Play();
             }
