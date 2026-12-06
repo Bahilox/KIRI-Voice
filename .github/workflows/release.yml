@@ -54,8 +54,8 @@ jobs:
           Both PCs must be on the same local network. TCP port: 5050.
           Allow the app through Windows Firewall for private networks if prompted.
 
-          NOTE
-          This build tests TCP connectivity only. It does not transmit voice audio yet.
+          INTERNET VOICE CHAT
+          Connect both computers to the same Render relay URL and room. Enter the relay access token on first connection; it is stored encrypted for the current Windows user. Voice audio is relayed over WebSocket.
           "@ | Set-Content -Path "publish/ИНСТРУКЦИЯ.txt" -Encoding UTF8
           Compress-Archive -Path "publish/*" -DestinationPath $zip -CompressionLevel Optimal
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -65,7 +65,7 @@ jobs:
             enabled = $true
             channel = "stable"
             version = $version
-            releaseNotes = "Первая опубликованная сборка. Интерфейс и тестовое TCP-соединение."
+            releaseNotes = "Исправлена кодировка русского интерфейса. Сохранены интернет-подключение, голосовой чат и защищённое хранение ключа на Windows."
             downloadUrl = $download
             sha256 = $hash
             publishedAt = (Get-Date).ToUniversalTime().ToString("o")
@@ -78,11 +78,11 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: KIRI Voice ${{ steps.version.outputs.version }}
           body: |
-            Первая опубликованная тестовая версия KIRI Voice.
+            KIRI Voice 0.2.9 — исправление кодировки интерфейса.
 
-            - Переносимая сборка для Windows x64.
-            - TCP-соединение на порту 5050.
-            - Передачи голосового аудио пока нет.
+            - Русский интерфейс отображается корректно.
+            - Сохранены интернет-релей, голосовой чат и автообновление.
+            - Ключ релея хранится в DPAPI для текущего пользователя Windows.
           draft: false
           prerelease: false
           files: |
