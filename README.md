@@ -25,6 +25,9 @@ Pushes to `main` build a Windows x64 self-contained ZIP and publish a GitHub Rel
 - Per-participant playback gain from 0% to 300%.
 - Screen/window sharing through WebRTC DataChannels, with local preview cards.
 - Optional system-audio loopback sharing through a WebRTC DataChannel.
+- The voice-call panel and call-only controls are hidden outside an active call.
+- The headset button deafen-mutes incoming audio and the microphone; un-deafening restores playback but leaves the microphone muted.
+- Audio-device dropdowns use a high-contrast dark theme and rounded controls.
 
 ## Current limitations
 - Sharing an individual Chrome tab is not available in the native WPF client yet; select the Chrome window instead.
