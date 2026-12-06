@@ -22,6 +22,11 @@ public partial class MainWindow : Window
     private StreamWriter? _writer;
     private CancellationTokenSource? _serverCts;
     private ClientWebSocket? _relaySocket;
+    private ClientWebSocket? _presenceSocket;
+    private readonly SemaphoreSlim _presenceSendLock = new(1, 1);
+    private string _friendCode = "";
+    private readonly List<FriendContact> _friends = new();
+    private readonly Dictionary<string, string> _participantNames = new(StringComparer.OrdinalIgnoreCase);
     private VoiceChatService? _voiceChat;
     private LocalLanVoiceService? _localVoiceChat;
     private WebRtcPeerService? _webrtc;
@@ -30,14 +35,24 @@ public partial class MainWindow : Window
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
     private string _profileName = "Пользователь";
     private static string ProfileFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "profile.txt");
+    private static string FriendCodeFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "friend-code.txt");
+    private static string FriendsFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "friends.json");
 
     public MainWindow()
     {
         InitializeComponent();
         _profileName = LoadProfileName();
+        _friendCode = LoadOrCreateFriendCode();
+        _friends.AddRange(LoadFriends());
         ProfileNameText.Text = _profileName;
         UserNameBox.Text = _profileName;
-        Loaded += async (_, _) => await CheckForUpdatesAsync();
+        MyFriendCodeText.Text = _friendCode;
+        RefreshFriends();
+        Loaded += async (_, _) =>
+        {
+            await CheckForUpdatesAsync();
+            await ConnectPresenceAsync();
+        };
     }
 
 
@@ -325,28 +340,30 @@ rmdir /S /Q "{tempRoot}"
             return;
         }
 
-        var name = _profileName.Trim();
         var roomPhrase = RoomIdBox.Text.Normalize(NormalizationForm.FormKC).Trim().ToUpperInvariant();
-        var address = RelayAddressBox.Text.Trim().TrimEnd('/');
-        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(roomPhrase))
+        if (string.IsNullOrWhiteSpace(roomPhrase))
         {
-            StatusText.Text = "Укажи имя и кодовую фразу комнаты.";
+            StatusText.Text = "Укажи кодовую фразу комнаты.";
             return;
         }
 
-        // The phrase is never sent in plain text. Both clients derive the same room ID.
         var room = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(roomPhrase))).ToLowerInvariant();
+        await JoinRoomAsync(room, RoomIdBox.Text.Trim());
+    }
 
+    private async Task JoinRoomAsync(string roomId, string displayName)
+    {
+        if (_relaySocket != null || _client != null || _listener != null || _localVoiceChat != null)
+        {
+            Dispatcher.Invoke(() => StatusText.Text = "Сначала заверши текущий звонок.");
+            return;
+        }
+
+        var address = RelayAddressBox.Text.Trim().TrimEnd('/');
         if (!Uri.TryCreate(address, UriKind.Absolute, out var serverUri) ||
             (serverUri.Scheme != "ws" && serverUri.Scheme != "wss"))
         {
-            StatusText.Text = "Адрес сервера должен начинаться с ws:// или wss://.";
-            return;
-        }
-
-        if (name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_'))
-        {
-            StatusText.Text = "Имя пользователя должно содержать латинские буквы, цифры, дефис или _.";
+            Dispatcher.Invoke(() => StatusText.Text = "Неверный адрес сервера сигнализации.");
             return;
         }
 
@@ -354,39 +371,63 @@ rmdir /S /Q "{tempRoot}"
         {
             var builder = new UriBuilder(serverUri)
             {
-                Path = $"/ws/{Uri.EscapeDataString(room)}/{Uri.EscapeDataString(name)}"
+                Path = $"/ws/{Uri.EscapeDataString(roomId)}/{Uri.EscapeDataString(_friendCode)}"
             };
             var socket = new ClientWebSocket();
             _relaySocket = socket;
-            StatusText.Text = $"Подключаюсь к серверу {serverUri.Host}...";
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            Dispatcher.Invoke(() => StatusText.Text = $"Подключаюсь к комнате «{displayName}»...");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
-            _webrtc = new WebRtcPeerService(name, SendWebRtcSignalAsync);
+
+            _webrtc = new WebRtcPeerService(_friendCode, SendWebRtcSignalAsync);
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
-
-            NetworkStatusText.Text = "● В сети";
-            NetworkStatusText.Foreground = Brushes.LightGreen;
-            ProfileStatusText.Text = "В голосовой комнате";
-            ConnectedServerPanel.Visibility = Visibility.Visible;
-            ConnectedServerNameText.Text = RoomIdBox.Text.Trim();
-            ConnectedServerStatusText.Text = "Подключено · ожидаем участников";
-            PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
-            PeerDetailsText.Text = $"Сервер сигнализации: {serverUri.Host}";
-            CallStatusText.Text = "WebSocket-соединение установлено";
-            StatusText.Text = $"Подключено к комнате «{RoomIdBox.Text.Trim()}». Ожидаем друзей.";
+            _participantNames.Clear();
+            _participantNames[_friendCode] = _profileName;
             _roomParticipants.Clear();
-            _roomParticipants.Add(_profileName);
-            RefreshParticipants();
+            _roomParticipants.Add(_friendCode);
 
+            await SendRoomTextAsync("PROFILE|" + _profileName.Replace("|", ""));
+            Dispatcher.Invoke(() =>
+            {
+                NetworkStatusText.Text = "● В сети";
+                NetworkStatusText.Foreground = Brushes.LightGreen;
+                ProfileStatusText.Text = "В голосовой комнате";
+                ConnectedServerPanel.Visibility = Visibility.Visible;
+                ConnectedServerNameText.Text = displayName;
+                ConnectedServerStatusText.Text = "Подключено · ожидаем участников";
+                PeerNameText.Text = $"Комната: {displayName}";
+                PeerDetailsText.Text = $"Сервер сигнализации: {serverUri.Host}";
+                CallStatusText.Text = "WebSocket-соединение установлено";
+                StatusText.Text = $"Подключено к комнате «{displayName}».";
+                RoomIdBox.Text = "";
+                RefreshParticipants();
+            });
             _ = ReceiveRelayMessagesAsync(socket);
         }
         catch (Exception ex)
         {
-            _relaySocket?.Dispose();
-            _relaySocket = null;
-            NetworkStatusText.Text = "в—Џ  Не подключён";
-            StatusText.Text = $"Не удалось подключиться к серверу: {ex.Message}";
+            if (_relaySocket != null) { _relaySocket.Dispose(); _relaySocket = null; }
+            Dispatcher.Invoke(() =>
+            {
+                NetworkStatusText.Text = "● Не подключён";
+                NetworkStatusText.Foreground = Brushes.Orange;
+                StatusText.Text = $"Не удалось подключиться к комнате: {ex.Message}";
+            });
         }
+    }
+
+    private async Task SendRoomTextAsync(string text)
+    {
+        var socket = _relaySocket;
+        if (socket == null || socket.State != WebSocketState.Open) return;
+        var payload = Encoding.UTF8.GetBytes(text);
+        await _relaySendLock.WaitAsync();
+        try
+        {
+            if (socket.State == WebSocketState.Open)
+                await socket.SendAsync(payload, WebSocketMessageType.Text, true, CancellationToken.None);
+        }
+        finally { _relaySendLock.Release(); }
     }
 
     private async Task SendWebRtcSignalAsync(string targetId, string signalJson)
@@ -451,6 +492,20 @@ rmdir /S /Q "{tempRoot}"
                         await _webrtc!.HandleSignalAsync(fromId, signalJson);
                     }
                 }
+                else if (text.StartsWith("PROFILE|"))
+                {
+                    var first = text.IndexOf('|', 8);
+                    if (first > 8)
+                    {
+                        var peerId = text[8..first];
+                        var peerName = text[(first + 1)..];
+                        Dispatcher.Invoke(() =>
+                        {
+                            _participantNames[peerId] = peerName;
+                            RefreshParticipants();
+                        });
+                    }
+                }
                 else if (text.StartsWith("CHAT|"))
                 {
                     var first = text.IndexOf('|', 5);
@@ -467,6 +522,7 @@ rmdir /S /Q "{tempRoot}"
                     Dispatcher.Invoke(() =>
                     {
                         _roomParticipants.Add(peerId);
+                        if (!_participantNames.ContainsKey(peerId)) _participantNames[peerId] = FindFriendName(peerId) ?? peerId[..Math.Min(8, peerId.Length)];
                         RefreshParticipants();
                         ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
                         PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
@@ -479,6 +535,7 @@ rmdir /S /Q "{tempRoot}"
                     Dispatcher.Invoke(() =>
                     {
                         _roomParticipants.Remove(text[6..]);
+                        _participantNames.Remove(text[6..]);
                         RefreshParticipants();
                         ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
                         PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
