@@ -1053,6 +1053,11 @@ rmdir /S /Q "{tempRoot}"
         WaveIn? testInput = null;
         testButton.Click += (_, _) =>
         {
+            if (testInput == null && (_webrtc != null || _localVoiceChat != null))
+            {
+                testStatus.Text = "Для проверки микрофона сначала отключись от текущего звонка.";
+                return;
+            }
             if (testInput != null)
             {
                 try { testInput.StopRecording(); } catch { }
