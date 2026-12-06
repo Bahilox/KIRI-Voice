@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "enabled": false,
+  "channel": "stable",
+  "version": "0.0.0",
+  "releaseNotes": "Автоматические обновления пока не активированы.",
+  "downloadUrl": "",
+  "sha256": "",
+  "publishedAt": null,
+  "minimumSupportedVersion": null
+}
