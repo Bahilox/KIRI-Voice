@@ -1218,13 +1218,13 @@ rmdir /S /Q "{tempRoot}"
 
         var windowsList = new ListBox { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Padding = new Thickness(8) };
         foreach (var source in sources.Where(x => x.IsWindow))
-            windowsList.Items.Add(source);
+            windowsList.Items.Add(CreateScreenShareListItem(source));
         if (windowsList.Items.Count > 0) windowsList.SelectedIndex = 0;
         tabs.Items.Add(new TabItem { Header = "Окно", Content = windowsList });
 
         var screensList = new ListBox { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Padding = new Thickness(8) };
         foreach (var source in sources.Where(x => !x.IsWindow))
-            screensList.Items.Add(source);
+            screensList.Items.Add(CreateScreenShareListItem(source));
         if (screensList.Items.Count > 0) screensList.SelectedIndex = 0;
         tabs.Items.Add(new TabItem { Header = "Весь экран", Content = screensList });
         tabs.SelectedIndex = 2;
@@ -1239,8 +1239,8 @@ rmdir /S /Q "{tempRoot}"
         {
             var selected = tabs.SelectedIndex switch
             {
-                1 => windowsList.SelectedItem as ScreenShareSource,
-                2 => screensList.SelectedItem as ScreenShareSource,
+                1 => (windowsList.SelectedItem as ListBoxItem)?.Tag as ScreenShareSource,
+                2 => (screensList.SelectedItem as ListBoxItem)?.Tag as ScreenShareSource,
                 _ => null
             };
             if (selected == null)
@@ -1260,6 +1260,58 @@ rmdir /S /Q "{tempRoot}"
         root.Children.Add(footer);
         dialog.Content = root;
         dialog.ShowDialog();
+    }
+
+    private ListBoxItem CreateScreenShareListItem(ScreenShareSource source)
+    {
+        var content = new StackPanel { Width = 190, Margin = new Thickness(5) };
+        try
+        {
+            var previewBytes = ScreenCaptureService.CaptureJpeg(source);
+            content.Children.Add(new Image
+            {
+                Source = CreateAvatarImage(previewBytes),
+                Width = 176,
+                Height = 96,
+                Stretch = Stretch.Uniform,
+                Margin = new Thickness(0, 0, 0, 7)
+            });
+        }
+        catch
+        {
+            content.Children.Add(new Border
+            {
+                Width = 176,
+                Height = 96,
+                Background = new SolidColorBrush(Color.FromRgb(22, 24, 29)),
+                Child = new TextBlock
+                {
+                    Text = "Предпросмотр недоступен",
+                    Foreground = Brushes.Gray,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            });
+        }
+
+        content.Children.Add(new TextBlock
+        {
+            Text = source.Name,
+            Foreground = Brushes.White,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextAlignment = TextAlignment.Center,
+            ToolTip = source.Name
+        });
+        return new ListBoxItem
+        {
+            Content = content,
+            Tag = source,
+            Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(65, 68, 77)),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(5),
+            Padding = new Thickness(4)
+        };
     }
 
     private void StartScreenShare()
