@@ -7,8 +7,8 @@ namespace KiriVoice;
 public sealed class VoiceChatService : IAsyncDisposable
 {
     private readonly ClientWebSocket _socket;
-    private readonly WaveInEvent _input;
-    private readonly WaveOutEvent _output;
+    private readonly WaveIn _input;
+    private readonly WaveOut _output;
     private readonly BufferedWaveProvider _playback;
     private readonly Channel<byte[]> _outgoing;
     private readonly CancellationTokenSource _cts = new();
