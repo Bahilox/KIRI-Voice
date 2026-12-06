@@ -71,6 +71,8 @@
                             <TextBox x:Name="RelayAddressBox" Style="{StaticResource FieldStyle}" Text="ws://127.0.0.1:5080"/>
                             <TextBlock Text="РљРѕРјРЅР°С‚Р°" FontSize="13" Margin="0,10,0,7"/>
                             <TextBox x:Name="RoomIdBox" Style="{StaticResource FieldStyle}" Text="lobby"/>
+                            <TextBlock Text="Ключ доступа к серверу" FontSize="13" Margin="0,10,0,7"/>
+                            <PasswordBox x:Name="RelayTokenBox" Background="#171A21" Foreground="#F2F3F5" BorderBrush="#393E49" BorderThickness="1" Padding="12,10" FontSize="14"/>
                             <Button Content="РџРѕРґРєР»СЋС‡РёС‚СЊСЃСЏ С‡РµСЂРµР· РёРЅС‚РµСЂРЅРµС‚" Style="{StaticResource ActionButton}" Margin="0,12,0,0" HorizontalAlignment="Left" Click="ConnectInternetButton_Click"/>
                             <TextBlock Text="Р”Р»СЏ РґРІСѓС… РєРѕРјРїСЊСЋС‚РµСЂРѕРІ РЅСѓР¶РЅС‹ РѕРґРёРЅР°РєРѕРІС‹Р№ Р°РґСЂРµСЃ СЃРµСЂРІРµСЂР° Рё РЅР°Р·РІР°РЅРёРµ РєРѕРјРЅР°С‚С‹, РЅРѕ СЂР°Р·РЅС‹Рµ РёРјРµРЅР° РїРѕР»СЊР·РѕРІР°С‚РµР»РµР№." Foreground="#858B99" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"/>
                         </StackPanel>
