@@ -281,7 +281,8 @@ rmdir /S /Q "{tempRoot}"
         try
         {
             _localVoiceChat = await LocalLanVoiceService.StartHostAsync(Port, _selectedInputDeviceIndex);
-            SetVoiceUiVisibility(true);
+            _localVoiceChat.PeerCountChanged += LocalVoicePeerCountChanged;
+            SetVoiceUiVisibility(_localVoiceChat.ConnectedPeerCount > 0);
             NetworkStatusText.Text = "● Локальный сервер запущен";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
             CallStatusText.Text = $"Ожидание участников на порту {Port}";
@@ -360,7 +361,8 @@ rmdir /S /Q "{tempRoot}"
         {
             StatusText.Text = $"Подключаюсь к локальному серверу {ip}:{Port}...";
             _localVoiceChat = await LocalLanVoiceService.JoinAsync(ip, Port, _selectedInputDeviceIndex);
-            SetVoiceUiVisibility(true);
+            _localVoiceChat.PeerCountChanged += LocalVoicePeerCountChanged;
+            SetVoiceUiVisibility(_localVoiceChat.ConnectedPeerCount > 0);
             NetworkStatusText.Text = "● Подключено к локальному серверу";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
             PeerNameText.Text = "Локальный голосовой звонок";
@@ -796,7 +798,12 @@ rmdir /S /Q "{tempRoot}"
         _client?.Close();
         _client = null;
         _writer = null;
-        if (_localVoiceChat != null) { await _localVoiceChat.DisposeAsync(); _localVoiceChat = null; }
+        if (_localVoiceChat != null)
+        {
+            _localVoiceChat.PeerCountChanged -= LocalVoicePeerCountChanged;
+            await _localVoiceChat.DisposeAsync();
+            _localVoiceChat = null;
+        }
         if (_webrtc != null) { await _webrtc.DisposeAsync(); _webrtc = null; }
         _hostPingTimer?.Stop();
         _hostPingTimer = null;
@@ -1235,14 +1242,35 @@ rmdir /S /Q "{tempRoot}"
         ProfileMicButton.IsEnabled = !_isDeafened;
     }
 
+    private void LocalVoicePeerCountChanged(int count)
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_localVoiceChat == null) return;
+            if (count <= 0 && _microphoneEnabled)
+            {
+                _localVoiceChat.StopMicrophone();
+                _microphoneEnabled = false;
+                MicrophoneButton.Content = "Микрофон: выкл.";
+            }
+            SetVoiceUiVisibility(count > 0);
+        }));
+    }
+
     private void SetVoiceUiVisibility(bool visible)
     {
         var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         VoiceChatPanel.Visibility = visibility;
         ProfileMicButton.Visibility = visibility;
         ProfileDeafenButton.Visibility = visibility;
+        DisconnectCallButton.Visibility = visibility;
         if (!visible)
+        {
             _isDeafened = false;
+            _webrtc?.SetDeafened(false);
+            _localVoiceChat?.SetDeafened(false);
+            _voiceChat?.SetDeafened(false);
+        }
         UpdateMicrophoneAppearance();
         UpdateDeafenAppearance();
     }
