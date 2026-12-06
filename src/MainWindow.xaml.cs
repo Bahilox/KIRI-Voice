@@ -1165,7 +1165,7 @@ rmdir /S /Q "{tempRoot}"
                 return index;
         }
         catch { }
-        return 0;
+        return -1;
     }
 
     private void SetParticipantSpeaking(string participantId, bool speaking)
