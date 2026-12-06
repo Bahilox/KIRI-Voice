@@ -11,6 +11,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using NAudio.Wave;
 
 namespace KiriVoice;
 
@@ -35,17 +36,22 @@ public partial class MainWindow : Window
     private WebRtcPeerService? _webrtc;
     private readonly SemaphoreSlim _relaySendLock = new(1, 1);
     private bool _microphoneEnabled;
+    private int _selectedInputDeviceIndex = -1;
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _speakingParticipants = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Border> _participantAvatarBorders = new(StringComparer.OrdinalIgnoreCase);
     private string _profileName = "Пользователь";
     private static string ProfileFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "profile.txt");
     private static string FriendCodeFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "friend-code.txt");
     private static string FriendsFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "friends.json");
+    private static string InputDeviceFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "microphone-device.txt");
 
     public MainWindow()
     {
         InitializeComponent();
         _profileName = LoadProfileName();
         _friendCode = LoadOrCreateFriendCode();
+        _selectedInputDeviceIndex = LoadInputDeviceIndex();
         _friends.AddRange(LoadFriends());
         ProfileNameText.Text = _profileName;
         UserNameBox.Text = _profileName;
@@ -249,7 +255,7 @@ rmdir /S /Q "{tempRoot}"
         }
         try
         {
-            _localVoiceChat = await LocalLanVoiceService.StartHostAsync(Port);
+            _localVoiceChat = await LocalLanVoiceService.StartHostAsync(Port, _selectedInputDeviceIndex);
             NetworkStatusText.Text = "● Локальный сервер запущен";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
             CallStatusText.Text = $"Ожидание участников на порту {Port}";
@@ -325,7 +331,7 @@ rmdir /S /Q "{tempRoot}"
         try
         {
             StatusText.Text = $"Подключаюсь к локальному серверу {ip}:{Port}...";
-            _localVoiceChat = await LocalLanVoiceService.JoinAsync(ip, Port);
+            _localVoiceChat = await LocalLanVoiceService.JoinAsync(ip, Port, _selectedInputDeviceIndex);
             NetworkStatusText.Text = "● Подключено к локальному серверу";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
             PeerNameText.Text = "Локальный голосовой звонок";
@@ -410,8 +416,10 @@ rmdir /S /Q "{tempRoot}"
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
 
-            _webrtc = new WebRtcPeerService(_friendCode, SendWebRtcSignalAsync);
+            _webrtc = new WebRtcPeerService(_friendCode, SendWebRtcSignalAsync, _selectedInputDeviceIndex);
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
+            _webrtc.SpeakingChanged += (participantId, speaking) =>
+                Dispatcher.BeginInvoke(() => SetParticipantSpeaking(participantId, speaking));
             _participantNames.Clear();
             _participantNames[_friendCode] = _profileName;
             _roomParticipants.Clear();
@@ -651,7 +659,7 @@ rmdir /S /Q "{tempRoot}"
         _serverCts = null;
     }
 
-    private void MicrophoneButton_Click(object sender, RoutedEventArgs e)
+    private async void MicrophoneButton_Click(object sender, RoutedEventArgs e)
     {
         if (_localVoiceChat == null && _webrtc == null && (_relaySocket?.State != WebSocketState.Open || _voiceChat == null))
         {
@@ -663,7 +671,7 @@ rmdir /S /Q "{tempRoot}"
             if (!_microphoneEnabled)
             {
                 if (_localVoiceChat != null) _localVoiceChat.StartMicrophone();
-                else if (_webrtc != null) _webrtc.StartMicrophoneAsync().GetAwaiter().GetResult();
+                else if (_webrtc != null) await _webrtc.StartMicrophoneAsync();
                 else _voiceChat!.StartMicrophone();
                 _microphoneEnabled = true;
                 MicrophoneButton.Content = "Микрофон: вкл.";
@@ -674,7 +682,7 @@ rmdir /S /Q "{tempRoot}"
             else
             {
                 if (_localVoiceChat != null) _localVoiceChat.StopMicrophone();
-                else if (_webrtc != null) _webrtc.StopMicrophoneAsync().GetAwaiter().GetResult();
+                else if (_webrtc != null) await _webrtc.StopMicrophoneAsync();
                 else _voiceChat!.StopMicrophone();
                 _microphoneEnabled = false;
                 MicrophoneButton.Content = "Микрофон: выкл.";
