@@ -80,6 +80,15 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                     }
                     continue;
                 }
+                if (text.StartsWith("CHAT|", StringComparison.Ordinal))
+                {
+                    var chatText = text[5..];
+                    if (chatText.Length > 4000) continue;
+                    await BroadcastAsync(room, userId,
+                        Encoding.UTF8.GetBytes($"CHAT|{userId}|{chatText}"),
+                        WebSocketMessageType.Text, context.RequestAborted);
+                    continue;
+                }
             }
             await BroadcastAsync(room, userId, payload, result.MessageType, context.RequestAborted);
         }
