@@ -361,9 +361,10 @@ rmdir /S /Q "{tempRoot}"
         var name = UserNameBox.Text.Trim();
         var room = RoomIdBox.Text.Trim();
         var address = RelayAddressBox.Text.Trim().TrimEnd('/');
-        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(room))
+        var relayToken = RelayTokenBox.Password;
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(room) || string.IsNullOrWhiteSpace(relayToken))
         {
-            StatusText.Text = "РЈРєР°Р¶Рё РёРјСЏ РїРѕР»СЊР·РѕРІР°С‚РµР»СЏ Рё РЅР°Р·РІР°РЅРёРµ РєРѕРјРЅР°С‚С‹.";
+            StatusText.Text = "Укажи имя, комнату и ключ сервера.";
             return;
         }
 
@@ -388,6 +389,7 @@ rmdir /S /Q "{tempRoot}"
                 Path = $"/ws/{Uri.EscapeDataString(room)}/{Uri.EscapeDataString(name)}"
             };
             var socket = new ClientWebSocket();
+            socket.Options.SetRequestHeader("X-Kiri-Token", relayToken);
             _relaySocket = socket;
             StatusText.Text = $"РџРѕРґРєР»СЋС‡Р°СЋСЃСЊ Рє СЃРµСЂРІРµСЂСѓ {serverUri.Host}...";
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
