@@ -7,4 +7,7 @@ services:
     dockerfilePath: ./Server/Dockerfile
     dockerContext: .
     healthCheckPath: /
+    envVars:
+      - key: KIRI_RELAY_TOKEN
+        sync: false
     autoDeploy: true
