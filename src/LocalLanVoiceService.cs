@@ -19,8 +19,8 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
     private readonly TcpListener? _listener;
     private readonly TcpClient? _upstream;
     private readonly ConcurrentDictionary<TcpClient, Peer> _peers = new();
-    private readonly WaveInEvent _input;
-    private readonly WaveOutEvent _output;
+    private readonly WaveIn _input;
+    private readonly WaveOut _output;
     private readonly BufferedWaveProvider _playback;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task? _acceptTask;
