@@ -1,0 +1,90 @@
+name: Build and publish KIRI Voice release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$project = Get-Content "src/KiriVoice.csproj"
+          $version = $project.Project.PropertyGroup.Version
+          if (-not $version) { throw "Version is missing from csproj" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+      - name: Publish self-contained Windows x64 app
+        shell: pwsh
+        run: |
+          dotnet publish "src/KiriVoice.csproj" -c Release -r win-x64 --self-contained true -o "publish"
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+      - name: Package application and create update manifest
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $tag = "${{ steps.version.outputs.tag }}"
+          $zip = "KIRI-Voice-win-x64.zip"
+          @"
+          KIRI Voice $version
+
+          INSTALLATION
+          1. Extract the entire ZIP archive into a folder.
+          2. Run KiriVoice.exe.
+
+          NETWORK TEST
+          On the host PC click 'Ожидать подключения'.
+          On the second PC enter the host's local IPv4 address and click 'Подключиться'.
+          Both PCs must be on the same local network. TCP port: 5050.
+          Allow the app through Windows Firewall for private networks if prompted.
+
+          NOTE
+          This build tests TCP connectivity only. It does not transmit voice audio yet.
+          "@ | Set-Content -Path "publish/ИНСТРУКЦИЯ.txt" -Encoding UTF8
+          Compress-Archive -Path "publish/*" -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $download = "https://github.com/${{ github.repository }}/releases/download/$tag/$zip"
+          $manifest = @{
+            schemaVersion = 1
+            enabled = $true
+            channel = "stable"
+            version = $version
+            releaseNotes = "Первая опубликованная сборка. Интерфейс и тестовое TCP-соединение."
+            downloadUrl = $download
+            sha256 = $hash
+            publishedAt = (Get-Date).ToUniversalTime().ToString("o")
+            minimumSupportedVersion = "0.2.0"
+          } | ConvertTo-Json -Depth 4
+          $manifest | Set-Content -Path "latest.json" -Encoding UTF8
+      - name: Create GitHub Release and upload assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: KIRI Voice ${{ steps.version.outputs.version }}
+          body: |
+            Первая опубликованная тестовая версия KIRI Voice.
+
+            - Переносимая сборка для Windows x64.
+            - TCP-соединение на порту 5050.
+            - Передачи голосового аудио пока нет.
+          draft: false
+          prerelease: false
+          files: |
+            KIRI-Voice-win-x64.zip
+            latest.json
