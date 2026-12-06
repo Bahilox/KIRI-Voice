@@ -197,11 +197,11 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         _remoteVoiceFrames[participantId] = voices;
         _remoteSilenceFrames[participantId] = silences;
         var current = _speakingStates.TryGetValue(participantId, out var state) && state;
-        var next = current ? silences < 9 : voices >= 3;
-        if (current != next)
+        var nextRemote = current ? silences < 9 : voices >= 3;
+        if (current != nextRemote)
         {
-            _speakingStates[participantId] = next;
-            SpeakingChanged?.Invoke(participantId, next);
+            _speakingStates[participantId] = nextRemote;
+            SpeakingChanged?.Invoke(participantId, nextRemote);
         }
     }
 
