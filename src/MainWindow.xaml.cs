@@ -44,7 +44,7 @@ public partial class MainWindow : Window
     private int _selectedOutputDeviceIndex = -1;
     private bool _loadingAudioDevices;
     private DispatcherTimer? _screenShareTimer;
-    private System.Drawing.Rectangle? _screenShareBounds;
+    private ScreenShareSource? _screenShareSource;
     private Window? _screenViewerWindow;
     private Image? _screenViewerImage;
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
@@ -1175,7 +1175,7 @@ rmdir /S /Q "{tempRoot}"
         catch (Exception ex) { StatusText.Text = "Не удалось показать экран: " + ex.Message; }
     }
 
-    private async void ScreenShareButton_Click(object sender, RoutedEventArgs e)
+    private void ScreenShareButton_Click(object sender, RoutedEventArgs e)
     {
         if (_webrtc == null || _relaySocket?.State != WebSocketState.Open)
         {
@@ -1188,38 +1188,64 @@ rmdir /S /Q "{tempRoot}"
             return;
         }
 
+        var sources = ScreenCaptureService.GetSources();
         var dialog = new Window
         {
             Title = "Выберите, чем поделиться",
-            Width = 650, Height = 490, Owner = this,
+            Width = 720, Height = 560, Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = new SolidColorBrush(Color.FromRgb(30, 31, 35)),
             Foreground = Brushes.White, ResizeMode = ResizeMode.NoResize
         };
         var root = new DockPanel { Margin = new Thickness(18) };
         var header = new StackPanel();
-        header.Children.Add(new TextBlock { Text = "Выберите источник демонстрации", FontSize = 17, FontWeight = FontWeights.SemiBold });
-        header.Children.Add(new TextBlock { Text = "Выбранный экран или окно увидят участники текущего звонка.", Foreground = Brushes.LightGray, Margin = new Thickness(0, 5, 0, 14) });
+        header.Children.Add(new TextBlock { Text = "Выберите, чем поделиться", FontSize = 17, FontWeight = FontWeights.SemiBold });
+        header.Children.Add(new TextBlock { Text = "Собеседникам будет доступен выбранный экран или отдельное окно.", Foreground = Brushes.LightGray, Margin = new Thickness(0, 5, 0, 14) });
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
 
-        var sources = new ListBox { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
-        var fullBounds = new System.Drawing.Rectangle(0, 0, GetSystemMetrics(0), GetSystemMetrics(1));
-        sources.Items.Add(new ShareSource("Весь экран", fullBounds));
-        foreach (var window in EnumerateShareWindows())
-            sources.Items.Add(window);
-        sources.SelectedIndex = 0;
-        root.Children.Add(sources);
+        var tabs = new TabControl { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), BorderThickness = new Thickness(0) };
+        var chromeInfo = new Border { Padding = new Thickness(24), Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)) };
+        chromeInfo.Child = new TextBlock
+        {
+            Text = "Выбор отдельной вкладки Chrome требует браузерного расширения. Пока можно показать окно Chrome целиком во вкладке «Окно».",
+            Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
+        };
+        tabs.Items.Add(new TabItem { Header = "Вкладка Chrome", Content = chromeInfo });
+
+        var windowsList = new ListBox { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Padding = new Thickness(8) };
+        foreach (var source in sources.Where(x => x.IsWindow))
+            windowsList.Items.Add(source);
+        if (windowsList.Items.Count > 0) windowsList.SelectedIndex = 0;
+        tabs.Items.Add(new TabItem { Header = "Окно", Content = windowsList });
+
+        var screensList = new ListBox { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Padding = new Thickness(8) };
+        foreach (var source in sources.Where(x => !x.IsWindow))
+            screensList.Items.Add(source);
+        if (screensList.Items.Count > 0) screensList.SelectedIndex = 0;
+        tabs.Items.Add(new TabItem { Header = "Весь экран", Content = screensList });
+        tabs.SelectedIndex = 2;
+        root.Children.Add(tabs);
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-        var audioOption = new CheckBox { Content = "Поделиться системным звуком (пока недоступно)", IsEnabled = false, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 20, 0) };
+        var audioOption = new CheckBox { Content = "Поделиться системным звуком (скоро)", IsEnabled = false, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 20, 0) };
         var cancel = new Button { Content = "Отмена", Padding = new Thickness(15, 8, 15, 8), Margin = new Thickness(0, 0, 8, 0) };
         var share = new Button { Content = "Поделиться", Padding = new Thickness(18, 8, 18, 8), Background = new SolidColorBrush(Color.FromRgb(0, 104, 170)), Foreground = Brushes.White, BorderThickness = new Thickness(0), IsDefault = true };
         cancel.Click += (_, _) => dialog.Close();
         share.Click += (_, _) =>
         {
-            if (sources.SelectedItem is not ShareSource selected) return;
-            _screenShareBounds = selected.Bounds;
+            var selected = tabs.SelectedIndex switch
+            {
+                1 => windowsList.SelectedItem as ScreenShareSource,
+                2 => screensList.SelectedItem as ScreenShareSource,
+                _ => null
+            };
+            if (selected == null)
+            {
+                StatusText.Text = "Выбери окно или экран для демонстрации.";
+                return;
+            }
+            _screenShareSource = selected;
             StartScreenShare();
             dialog.Close();
         };
@@ -1232,57 +1258,16 @@ rmdir /S /Q "{tempRoot}"
         dialog.ShowDialog();
     }
 
-    private sealed record ShareSource(string Name, System.Drawing.Rectangle Bounds)
-    {
-        public override string ToString() => Name;
-    }
-
-    private static List<ShareSource> EnumerateShareWindows()
-    {
-        var items = new List<ShareSource>();
-        EnumWindows((handle, _) =>
-        {
-            if (!IsWindowVisible(handle)) return true;
-            var length = GetWindowTextLength(handle);
-            if (length <= 0) return true;
-            var builder = new StringBuilder(length + 1);
-            GetWindowText(handle, builder, builder.Capacity);
-            var title = builder.ToString().Trim();
-            if (string.IsNullOrWhiteSpace(title)) return true;
-            if (GetWindowRect(handle, out var rect) && rect.Right > rect.Left && rect.Bottom > rect.Top)
-                items.Add(new ShareSource(title, new System.Drawing.Rectangle(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top)));
-            return true;
-        }, IntPtr.Zero);
-        return items;
-    }
-
     private void StartScreenShare()
     {
-        if (_screenShareBounds == null || _webrtc == null) return;
+        if (_screenShareSource == null || _webrtc == null) return;
         _screenShareTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         _screenShareTimer.Tick += (_, _) =>
         {
             try
             {
-                var bounds = _screenShareBounds.Value;
-                using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-                using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
-                    graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, System.Drawing.CopyPixelOperation.SourceCopy);
-                var targetWidth = Math.Min(960, bitmap.Width);
-                var targetHeight = Math.Max(1, bitmap.Height * targetWidth / bitmap.Width);
-                using var scaled = new System.Drawing.Bitmap(targetWidth, targetHeight);
-                using (var graphics = System.Drawing.Graphics.FromImage(scaled))
-                {
-                    graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    graphics.DrawImage(bitmap, 0, 0, targetWidth, targetHeight);
-                }
-                using var stream = new MemoryStream();
-                var codec = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
-                using var parameters = new System.Drawing.Imaging.EncoderParameters(1);
-                parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 48L);
-                scaled.Save(stream, codec, parameters);
-                var bytes = stream.ToArray();
-                if (bytes.Length <= 60 * 1024) _webrtc?.SendScreenFrame(bytes);
+                var bytes = ScreenCaptureService.CaptureJpeg(_screenShareSource);
+                _webrtc?.SendScreenFrame(bytes);
             }
             catch (Exception ex) { StatusText.Text = "Ошибка захвата экрана: " + ex.Message; StopScreenShare(); }
         };
@@ -1296,22 +1281,13 @@ rmdir /S /Q "{tempRoot}"
     {
         _screenShareTimer?.Stop();
         _screenShareTimer = null;
-        _screenShareBounds = null;
+        _screenShareSource = null;
         if (ScreenShareButton != null)
         {
             ScreenShareButton.Content = "▣↗";
             ScreenShareButton.Background = new SolidColorBrush(Color.FromRgb(37, 38, 44));
         }
     }
-
-    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extraData);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hWnd);
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
-    private struct NativeRect { public int Left, Top, Right, Bottom; }
 
     private void OpenMicSettingsButton_Click(object sender, RoutedEventArgs e)
     {
