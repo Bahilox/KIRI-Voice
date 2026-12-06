@@ -419,7 +419,7 @@ rmdir /S /Q "{tempRoot}"
             _webrtc = new WebRtcPeerService(_friendCode, SendWebRtcSignalAsync, _selectedInputDeviceIndex);
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
             _webrtc.SpeakingChanged += (participantId, speaking) =>
-                Dispatcher.BeginInvoke(() => SetParticipantSpeaking(participantId, speaking));
+                Dispatcher.BeginInvoke(new Action(() => SetParticipantSpeaking(participantId, speaking)));
             _participantNames.Clear();
             _participantNames[_friendCode] = _profileName;
             _roomParticipants.Clear();
@@ -577,6 +577,7 @@ rmdir /S /Q "{tempRoot}"
                     {
                         _roomParticipants.Remove(text[6..]);
                         _participantNames.Remove(text[6..]);
+                        SetParticipantSpeaking(text[6..], false);
                         RefreshParticipants();
                         ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
                         PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
@@ -604,6 +605,7 @@ rmdir /S /Q "{tempRoot}"
                     DisconnectCallButton.Visibility = Visibility.Collapsed;
                     ConnectedServerPanel.Visibility = Visibility.Collapsed;
                     _roomParticipants.Clear();
+                    _speakingParticipants.Clear();
                     RefreshParticipants();
                 });
             }
@@ -643,6 +645,7 @@ rmdir /S /Q "{tempRoot}"
         ConnectedServerPanel.Visibility = Visibility.Collapsed;
         DisconnectCallButton.Visibility = Visibility.Collapsed;
         _roomParticipants.Clear();
+        _speakingParticipants.Clear();
         RefreshParticipants();
         PeerNameText.Text = "Пока никто не подключён";
         PeerDetailsText.Text = "Соединение закрыто.";
@@ -1099,7 +1102,7 @@ rmdir /S /Q "{tempRoot}"
             }
         };
         soundPanel.Children.Add(testButton);
-        tabs.Items.Add(new TabItem { Header = "Звук", Content = soundPanel });
+        tabs.Items.Add(new TabItem { Header = "Микрофон", Content = soundPanel });
 
         var root = new DockPanel();
         DockPanel.SetDock(tabs, Dock.Top);
