@@ -1,15 +1,9 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
-using System.Security.Cryptography;
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
-var relayToken = builder.Configuration["KIRI_RELAY_TOKEN"];
-if (string.IsNullOrWhiteSpace(relayToken) || relayToken.Length < 32)
-    throw new InvalidOperationException("KIRI_RELAY_TOKEN must be configured with at least 32 characters.");
-var relayTokenBytes = Encoding.UTF8.GetBytes(relayToken);
-
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 
 app.MapGet("/", () => Results.Json(new
@@ -17,7 +11,7 @@ app.MapGet("/", () => Results.Json(new
     name = "KIRI Voice Relay",
     status = "online",
     protocol = "WebSocket",
-    authentication = "required",
+    authentication = "room phrase hash",
     maxParticipantsPerRoom = 5
 }));
 
@@ -28,12 +22,8 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
 {
     if (!context.WebSockets.IsWebSocketRequest)
         return Results.BadRequest("WebSocket connection required.");
-    if (!IsSafeToken(roomId) || !IsSafeToken(userId))
-        return Results.BadRequest("Room and user IDs may contain only letters, digits, '-' and '_'.");
-    var suppliedTokenBytes = Encoding.UTF8.GetBytes(context.Request.Headers["X-Kiri-Token"].ToString());
-    if (suppliedTokenBytes.Length != relayTokenBytes.Length ||
-        !CryptographicOperations.FixedTimeEquals(suppliedTokenBytes, relayTokenBytes))
-        return Results.Unauthorized();
+    if (!IsRoomHash(roomId) || !IsSafeToken(userId))
+        return Results.BadRequest("Invalid room ID or user ID.");
 
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
     var room = rooms.GetOrAdd(roomId, _ => new ConcurrentDictionary<string, Peer>());
@@ -110,6 +100,9 @@ app.Run();
 
 static Task SendTextAsync(Peer peer, string text, CancellationToken token) =>
     peer.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, token);
+
+static bool IsRoomHash(string value) =>
+    value.Length == 64 && value.All(Uri.IsHexDigit);
 
 static bool IsSafeToken(string value) =>
     !string.IsNullOrWhiteSpace(value) && value.Length <= 64 &&
