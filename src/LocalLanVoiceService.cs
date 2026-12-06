@@ -26,6 +26,7 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
     private readonly Task? _acceptTask;
     private readonly Task? _receiveTask;
     private bool _disposed;
+    private volatile bool _deafened;
 
     private LocalLanVoiceService(TcpListener? listener, TcpClient? upstream, int audioInputDeviceIndex)
     {
@@ -61,6 +62,13 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
         var client = new TcpClient();
         await client.ConnectAsync(host, port);
         return new LocalLanVoiceService(null, client, audioInputDeviceIndex);
+    }
+
+    public void SetDeafened(bool deafened)
+    {
+        _deafened = deafened;
+        if (deafened)
+            _playback.ClearBuffer();
     }
 
     public void StartMicrophone() => _input.StartRecording();
@@ -115,7 +123,7 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
             {
                 var packet = await ReadFrameAsync(peer.Stream, token);
                 if (packet == null) break;
-                _playback.AddSamples(packet, 0, packet.Length);
+                if (!_deafened) _playback.AddSamples(packet, 0, packet.Length);
                 await BroadcastAsync(packet, peer.Client, token);
             }
         }
