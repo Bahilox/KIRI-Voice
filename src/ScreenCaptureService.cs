@@ -33,7 +33,7 @@ public static class ScreenCaptureService
             return true;
         }, IntPtr.Zero);
 
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (monitor, _, ref RECT rect, _) =>
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr hdc, ref RECT rect, IntPtr data) =>
         {
             var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
             if (GetMonitorInfo(monitor, ref info))
@@ -92,6 +92,7 @@ public static class ScreenCaptureService
             };
             var stride = width * 4;
             var pixels = new byte[stride * height];
+            SelectObject(memoryDc, previous);
             if (GetDIBits(memoryDc, bitmap, 0, (uint)height, pixels, ref info, DIB_RGB_COLORS) == 0)
                 throw new InvalidOperationException("Не удалось прочитать изображение экрана.");
 
