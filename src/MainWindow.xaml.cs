@@ -310,7 +310,7 @@ rmdir /S /Q "{tempRoot}"
 
     private async void ConnectInternetButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_client != null || _listener != null || _relaySocket != null)
+        if (_client != null || _listener != null || _localVoiceChat != null || _relaySocket != null)
         {
             StatusText.Text = "Сначала заверши текущее локальное или интернет-соединение.";
             return;
