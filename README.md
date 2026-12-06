@@ -19,7 +19,14 @@ The free Render service may sleep after 15 minutes without inbound traffic. It w
 ## Releases and updates
 Pushes to `main` build a Windows x64 self-contained ZIP and publish a GitHub Release. The app must have an update-check/install feature implemented before updates can be installed automatically from inside the client. Until then, download the latest ZIP from Releases and replace the old application folder after closing KIRI Voice.
 
+## Current client features
+- WebRTC peer-to-peer voice with WebSocket signaling.
+- Participant profiles and avatars; avatars are synchronized to users joining an active room.
+- Per-participant playback gain from 0% to 300%.
+- Screen/window sharing through WebRTC DataChannels, with local preview cards.
+- Optional system-audio loopback sharing through a WebRTC DataChannel.
+
 ## Current limitations
-- Relay forwards room messages; it is not yet a full call/signalling system.
-- Voice capture/playback and invitations are not implemented.
+- Sharing an individual Chrome tab is not available in the native WPF client yet; select the Chrome window instead.
+- The screen picker previews windows and displays, but capture quality and frame rate depend on the host PC and network.
 - Do not use for sensitive/private conversations until authentication, room access control, and abuse protection are added.
