@@ -133,6 +133,7 @@
                         </StackPanel>
                         <Button x:Name="CameraButton" Content="▣" Style="{StaticResource ControlButton}" ToolTip="Камера (скоро)" IsEnabled="False" Margin="0,0,8,0"/>
                         <Button x:Name="ScreenShareButton" Content="▣↗" Style="{StaticResource ControlButton}" ToolTip="Демонстрация экрана" Click="ScreenShareButton_Click" Margin="0,0,8,0"/>
+                        <Button x:Name="HostSettingsButton" Content="♙" Style="{StaticResource ControlButton}" ToolTip="Управление сервером комнаты" Click="HostSettingsButton_Click" Margin="0,0,8,0"/>
                         <Button x:Name="ActivitiesButton" Content="✣" Style="{StaticResource ControlButton}" ToolTip="Дополнительные функции" IsEnabled="False" Margin="0,0,8,0"/>
                         <Button x:Name="MoreVoiceButton" Content="•••" Style="{StaticResource ControlButton}" ToolTip="Дополнительные действия" IsEnabled="False" Margin="0,0,14,0"/>
                         <Button x:Name="DisconnectCallButton" Content="☎" Background="#D72F40" Foreground="White" BorderThickness="0"
