@@ -11,6 +11,8 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 using NAudio.Wave;
 
 namespace KiriVoice;
@@ -40,11 +42,14 @@ public partial class MainWindow : Window
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _speakingParticipants = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Border> _participantAvatarBorders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, byte[]> _participantAvatarBytes = new(StringComparer.OrdinalIgnoreCase);
+    private byte[]? _myAvatarBytes;
     private string _profileName = "Пользователь";
     private static string ProfileFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "profile.txt");
     private static string FriendCodeFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "friend-code.txt");
     private static string FriendsFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "friends.json");
     private static string InputDeviceFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "microphone-device.txt");
+    private static string AvatarFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "avatar.jpg");
 
     public MainWindow()
     {
@@ -52,9 +57,12 @@ public partial class MainWindow : Window
         _profileName = LoadProfileName();
         _friendCode = LoadOrCreateFriendCode();
         _selectedInputDeviceIndex = LoadInputDeviceIndex();
+        _myAvatarBytes = LoadAvatarBytes();
         _friends.AddRange(LoadFriends());
         ProfileNameText.Text = _profileName;
         UserNameBox.Text = _profileName;
+        if (_myAvatarBytes != null) ProfileAvatarImage.Source = CreateAvatarImage(_myAvatarBytes);
+        _participantAvatarBytes[_friendCode] = _myAvatarBytes ?? Array.Empty<byte>();
         ProfileNameText.ToolTip = $"ID друга: {_friendCode}";
         UpdateMicrophoneAppearance();
         RefreshFriends();
@@ -426,6 +434,8 @@ rmdir /S /Q "{tempRoot}"
             _roomParticipants.Add(_friendCode);
 
             await SendRoomTextAsync("PROFILE|" + _profileName.Replace("|", ""));
+            if (_myAvatarBytes is { Length: > 0 })
+                await SendRoomTextAsync("AVATAR|" + _friendCode + "|" + Convert.ToBase64String(_myAvatarBytes));
             Dispatcher.Invoke(() =>
             {
                 NetworkStatusText.Text = "● В сети";
@@ -545,6 +555,27 @@ rmdir /S /Q "{tempRoot}"
                             _participantNames[peerId] = peerName;
                             RefreshParticipants();
                         });
+                    }
+                }
+                else if (text.StartsWith("AVATAR|"))
+                {
+                    var separator = text.IndexOf('|', 7);
+                    if (separator > 7 && text.Length <= 60 * 1024)
+                    {
+                        var peerId = text[7..separator];
+                        try
+                        {
+                            var bytes = Convert.FromBase64String(text[(separator + 1)..]);
+                            if (bytes.Length is > 0 and <= 45 * 1024)
+                            {
+                                Dispatcher.Invoke(() =>
+                                {
+                                    _participantAvatarBytes[peerId] = bytes;
+                                    RefreshParticipants();
+                                });
+                            }
+                        }
+                        catch (FormatException) { }
                     }
                 }
                 else if (text.StartsWith("CHAT|"))
@@ -1030,6 +1061,25 @@ rmdir /S /Q "{tempRoot}"
         var nameBox = new TextBox { Text = _profileName, Padding = new Thickness(9),
             Background = new SolidColorBrush(Color.FromRgb(23, 26, 33)), Foreground = Brushes.White };
         profilePanel.Children.Add(nameBox);
+        byte[]? pendingAvatarBytes = _myAvatarBytes;
+        var avatarButton = new Button { Content = pendingAvatarBytes == null ? "Выбрать аватарку…" : "Изменить аватарку…",
+            Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        var avatarPreview = new Image { Width = 72, Height = 72, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 12, 0, 0) };
+        if (pendingAvatarBytes != null) avatarPreview.Source = CreateAvatarImage(pendingAvatarBytes);
+        avatarButton.Click += (_, _) =>
+        {
+            var picker = new OpenFileDialog { Title = "Выбери аватарку", Filter = "Изображения|*.png;*.jpg;*.jpeg;*.bmp;*.gif" };
+            if (picker.ShowDialog(dialog) != true) return;
+            try
+            {
+                pendingAvatarBytes = PrepareAvatarBytes(picker.FileName);
+                avatarPreview.Source = CreateAvatarImage(pendingAvatarBytes);
+                avatarButton.Content = "Изменить аватарку…";
+            }
+            catch (Exception ex) { MessageBox.Show(dialog, "Не удалось загрузить изображение: " + ex.Message, "Аватарка"); }
+        };
+        profilePanel.Children.Add(avatarButton);
+        profilePanel.Children.Add(avatarPreview);
         tabs.Items.Add(new TabItem { Header = "Профиль", Content = profilePanel });
 
         var soundPanel = new StackPanel { Margin = new Thickness(16) };
@@ -1126,6 +1176,13 @@ rmdir /S /Q "{tempRoot}"
             try
             {
                 SaveProfileName(value);
+                if (pendingAvatarBytes != null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(AvatarFilePath)!);
+                    File.WriteAllBytes(AvatarFilePath, pendingAvatarBytes);
+                }
+                else if (File.Exists(AvatarFilePath))
+                    File.Delete(AvatarFilePath);
                 if (devices.SelectedItem is ComboBoxItem item && item.Tag is int index)
                 {
                     _selectedInputDeviceIndex = index;
@@ -1134,6 +1191,12 @@ rmdir /S /Q "{tempRoot}"
                 }
             }
             catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Настройки"); return; }
+            _profileName = value;
+            _myAvatarBytes = pendingAvatarBytes;
+            ProfileAvatarImage.Source = _myAvatarBytes == null ? null : CreateAvatarImage(_myAvatarBytes);
+            _participantAvatarBytes[_friendCode] = _myAvatarBytes ?? Array.Empty<byte>();
+            if (_relaySocket?.State == WebSocketState.Open && _myAvatarBytes is { Length: > 0 })
+                _ = SendRoomTextAsync("AVATAR|" + _friendCode + "|" + Convert.ToBase64String(_myAvatarBytes));
             _profileName = value;
             ProfileNameText.Text = value;
             UserNameBox.Text = value;
@@ -1157,6 +1220,76 @@ rmdir /S /Q "{tempRoot}"
                 testInput = null;
             }
         };
+        dialog.ShowDialog();
+    }
+
+    private static byte[]? LoadAvatarBytes()
+    {
+        try { return File.Exists(AvatarFilePath) ? File.ReadAllBytes(AvatarFilePath) : null; }
+        catch { return null; }
+    }
+
+    private static BitmapImage CreateAvatarImage(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.StreamSource = stream;
+        image.EndInit();
+        image.Freeze();
+        return image;
+    }
+
+    private static byte[] PrepareAvatarBytes(string path)
+    {
+        var source = new BitmapImage();
+        source.BeginInit();
+        source.CacheOption = BitmapCacheOption.OnLoad;
+        source.UriSource = new Uri(path, UriKind.Absolute);
+        source.EndInit();
+        var side = Math.Min(source.PixelWidth, source.PixelHeight);
+        var crop = new CroppedBitmap(source, new Int32Rect(
+            (source.PixelWidth - side) / 2, (source.PixelHeight - side) / 2, side, side));
+        var resized = new TransformedBitmap(crop, new ScaleTransform(256.0 / side, 256.0 / side));
+        resized.Freeze();
+        for (var quality = 82; quality >= 42; quality -= 10)
+        {
+            var encoder = new JpegBitmapEncoder { QualityLevel = quality };
+            encoder.Frames.Add(BitmapFrame.Create(resized));
+            using var output = new MemoryStream();
+            encoder.Save(output);
+            if (output.Length <= 45 * 1024) return output.ToArray();
+        }
+        throw new InvalidOperationException("Изображение слишком большое после сжатия. Выбери другое.");
+    }
+
+    private void ShowParticipantVolumeDialog(string participantId)
+    {
+        if (_webrtc == null) return;
+        var name = _participantNames.TryGetValue(participantId, out var knownName) ? knownName : participantId[..Math.Min(8, participantId.Length)];
+        var dialog = new Window
+        {
+            Title = "Громкость участника", Width = 390, Height = 205,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this,
+            ResizeMode = ResizeMode.NoResize, Background = new SolidColorBrush(Color.FromRgb(30, 32, 39)),
+            Foreground = Brushes.White
+        };
+        var panel = new StackPanel { Margin = new Thickness(20) };
+        panel.Children.Add(new TextBlock { Text = name, FontSize = 16, FontWeight = FontWeights.SemiBold });
+        var valueText = new TextBlock { Text = _webrtc.GetRemoteVolume(participantId) + "%", Foreground = Brushes.LightGray, Margin = new Thickness(0, 12, 0, 4) };
+        var slider = new Slider { Minimum = 0, Maximum = 300, TickFrequency = 25, IsSnapToTickEnabled = false,
+            Value = _webrtc.GetRemoteVolume(participantId), Width = 330 };
+        slider.ValueChanged += (_, _) =>
+        {
+            var value = (int)Math.Round(slider.Value);
+            _webrtc?.SetRemoteVolume(participantId, value);
+            valueText.Text = value + "%";
+        };
+        panel.Children.Add(valueText);
+        panel.Children.Add(slider);
+        panel.Children.Add(new TextBlock { Text = "100% — обычная громкость · 300% — усиление", FontSize = 10, Foreground = Brushes.Gray, Margin = new Thickness(0, 8, 0, 0) });
+        dialog.Content = panel;
         dialog.ShowDialog();
     }
 
@@ -1201,21 +1334,26 @@ rmdir /S /Q "{tempRoot}"
             var card = new Border { Background = new SolidColorBrush(Color.FromRgb(43, 48, 62)),
                 CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(8), Width = 140 };
             var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            UIElement avatarContent;
+            if (_participantAvatarBytes.TryGetValue(participant, out var avatarData) && avatarData.Length > 0)
+                avatarContent = new Image { Source = CreateAvatarImage(avatarData), Stretch = Stretch.UniformToFill };
+            else
+                avatarContent = new TextBlock { Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Substring(0, 1).ToUpperInvariant(),
+                    FontSize = 25, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             var avatarBorder = new Border
             {
-                Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Padding = new Thickness(3),
+                Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Padding = new Thickness(2),
                 BorderThickness = speaking ? new Thickness(3) : new Thickness(1),
                 BorderBrush = speaking ? Brushes.LimeGreen : new SolidColorBrush(Color.FromRgb(67, 72, 86)),
                 Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)),
-                Child = new Border
-                {
-                    CornerRadius = new CornerRadius(29),
-                    Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)),
-                    Child = new TextBlock { Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Substring(0, 1).ToUpperInvariant(),
-                        FontSize = 25, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
-                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
-                }
+                Child = new Border { CornerRadius = new CornerRadius(29), ClipToBounds = true,
+                    Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)), Child = avatarContent },
+                Cursor = participant == _friendCode ? Cursors.Arrow : Cursors.Hand,
+                ToolTip = participant == _friendCode ? null : "Нажми, чтобы настроить громкость"
             };
+            if (participant != _friendCode)
+                avatarBorder.MouseLeftButtonUp += (_, args) => { args.Handled = true; ShowParticipantVolumeDialog(participant); };
             _participantAvatarBorders[participant] = avatarBorder;
             stack.Children.Add(avatarBorder);
             stack.Children.Add(new TextBlock { Text = displayName, Foreground = Brushes.White, FontSize = 12,
