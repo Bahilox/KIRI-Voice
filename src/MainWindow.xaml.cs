@@ -9,6 +9,8 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace KiriVoice;
 
@@ -25,10 +27,16 @@ public partial class MainWindow : Window
     private WebRtcPeerService? _webrtc;
     private readonly SemaphoreSlim _relaySendLock = new(1, 1);
     private bool _microphoneEnabled;
+    private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
+    private string _profileName = "Пользователь";
+    private static string ProfileFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "profile.txt");
 
     public MainWindow()
     {
         InitializeComponent();
+        _profileName = LoadProfileName();
+        ProfileNameText.Text = _profileName;
+        UserNameBox.Text = _profileName;
         Loaded += async (_, _) => await CheckForUpdatesAsync();
     }
 
@@ -317,7 +325,7 @@ rmdir /S /Q "{tempRoot}"
             return;
         }
 
-        var name = UserNameBox.Text.Trim();
+        var name = _profileName.Trim();
         var roomPhrase = RoomIdBox.Text.Normalize(NormalizationForm.FormKC).Trim().ToUpperInvariant();
         var address = RelayAddressBox.Text.Trim().TrimEnd('/');
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(roomPhrase))
@@ -356,12 +364,19 @@ rmdir /S /Q "{tempRoot}"
             _webrtc = new WebRtcPeerService(name, SendWebRtcSignalAsync);
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
 
-            NetworkStatusText.Text = "в—Џ  Подключено к интернет-серверу";
-            NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
+            NetworkStatusText.Text = "● В сети";
+            NetworkStatusText.Foreground = Brushes.LightGreen;
+            ProfileStatusText.Text = "В голосовой комнате";
+            ConnectedServerPanel.Visibility = Visibility.Visible;
+            ConnectedServerNameText.Text = RoomIdBox.Text.Trim();
+            ConnectedServerStatusText.Text = "Подключено · ожидаем участников";
             PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
-            PeerDetailsText.Text = $"Сервер: {serverUri.Host}";
+            PeerDetailsText.Text = $"Сервер сигнализации: {serverUri.Host}";
             CallStatusText.Text = "WebSocket-соединение установлено";
-            StatusText.Text = $"Кодовая фраза принята. Идентификатор комнаты: {room[..10]}… Ожидаем друзей.";
+            StatusText.Text = $"Подключено к комнате «{RoomIdBox.Text.Trim()}». Ожидаем друзей.";
+            _roomParticipants.Clear();
+            _roomParticipants.Add(_profileName);
+            RefreshParticipants();
 
             _ = ReceiveRelayMessagesAsync(socket);
         }
@@ -418,8 +433,11 @@ rmdir /S /Q "{tempRoot}"
                         await _webrtc!.CreateOfferAsync(peerId);
                     Dispatcher.Invoke(() =>
                     {
-                        PeerNameText.Text = peers.Length == 0 ? $"Комната: {RoomIdBox.Text.Trim()}" : string.Join(", ", peers);
+                        foreach (var id in peers) _roomParticipants.Add(id);
+                        RefreshParticipants();
+                        PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
                         PeerDetailsText.Text = "Устанавливаем прямые WebRTC-соединения...";
+                        ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
                         StatusText.Text = peers.Length == 0 ? "Комната создана. Ждём друзей." : $"Найдено участников: {peers.Length}. Создаём P2P-соединения.";
                     });
                 }
@@ -433,12 +451,25 @@ rmdir /S /Q "{tempRoot}"
                         await _webrtc!.HandleSignalAsync(fromId, signalJson);
                     }
                 }
+                else if (text.StartsWith("CHAT|"))
+                {
+                    var first = text.IndexOf('|', 5);
+                    if (first > 5)
+                    {
+                        var sender = text[5..first];
+                        var messageText = text[(first + 1)..];
+                        Dispatcher.Invoke(() => AddChatMessage(sender, messageText));
+                    }
+                }
                 else if (text.StartsWith("JOIN|"))
                 {
                     var peerId = text[5..];
                     Dispatcher.Invoke(() =>
                     {
-                        PeerNameText.Text = peerId;
+                        _roomParticipants.Add(peerId);
+                        RefreshParticipants();
+                        ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
+                        PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
                         PeerDetailsText.Text = "Новый участник подключился. Он инициирует прямое соединение.";
                         StatusText.Text = $"В комнате появился участник: {peerId}";
                     });
@@ -447,6 +478,9 @@ rmdir /S /Q "{tempRoot}"
                 {
                     Dispatcher.Invoke(() =>
                     {
+                        _roomParticipants.Remove(text[6..]);
+                        RefreshParticipants();
+                        ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
                         PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
                         PeerDetailsText.Text = "Другой участник отключился.";
                         StatusText.Text = "Участник покинул комнату.";
@@ -482,6 +516,9 @@ rmdir /S /Q "{tempRoot}"
         _writer = null;
         if (_localVoiceChat != null) { await _localVoiceChat.DisposeAsync(); _localVoiceChat = null; }
         if (_webrtc != null) { await _webrtc.DisposeAsync(); _webrtc = null; }
+        _microphoneEnabled = false;
+        ProfileMicButton.Background = new SolidColorBrush(Color.FromRgb(48, 52, 62));
+        MicrophoneButton.Content = "Микрофон: выкл.";
         if (_voiceChat != null)
         {
             await _voiceChat.DisposeAsync();
@@ -496,8 +533,12 @@ rmdir /S /Q "{tempRoot}"
             _relaySocket = null;
         }
         StopServer();
-        NetworkStatusText.Text = "в—Џ  Не подключён";
-        NetworkStatusText.Foreground = System.Windows.Media.Brushes.Orange;
+        NetworkStatusText.Text = "● Не подключён";
+        NetworkStatusText.Foreground = Brushes.Orange;
+        ProfileStatusText.Text = "Не в сети";
+        ConnectedServerPanel.Visibility = Visibility.Collapsed;
+        _roomParticipants.Clear();
+        RefreshParticipants();
         PeerNameText.Text = "Пока никто не подключён";
         PeerDetailsText.Text = "Соединение закрыто.";
         CallStatusText.Text = "Ожидание соединения";
@@ -529,7 +570,8 @@ rmdir /S /Q "{tempRoot}"
                 else _voiceChat!.StartMicrophone();
                 _microphoneEnabled = true;
                 MicrophoneButton.Content = "Микрофон: вкл.";
-                MicrophoneButton.Background = System.Windows.Media.Brushes.ForestGreen;
+                MicrophoneButton.Background = Brushes.ForestGreen;
+                ProfileMicButton.Background = Brushes.ForestGreen;
                 StatusText.Text = "Микрофон включён. Для лучшего качества используй наушники.";
             }
             else
@@ -539,7 +581,8 @@ rmdir /S /Q "{tempRoot}"
                 else _voiceChat!.StopMicrophone();
                 _microphoneEnabled = false;
                 MicrophoneButton.Content = "Микрофон: выкл.";
-                MicrophoneButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(69, 74, 86));
+                MicrophoneButton.Background = new SolidColorBrush(Color.FromRgb(69, 74, 86));
+                ProfileMicButton.Background = new SolidColorBrush(Color.FromRgb(48, 52, 62));
                 StatusText.Text = "Микрофон выключен.";
             }
         }
