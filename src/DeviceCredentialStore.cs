@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
+// Stores the relay credential encrypted for the current Windows user.
 namespace KiriVoice;
 
 internal static class DeviceCredentialStore
