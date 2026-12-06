@@ -153,6 +153,13 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                         WebSocketMessageType.Text, context.RequestAborted);
                     continue;
                 }
+                if (text.StartsWith("SPEAK|", StringComparison.Ordinal))
+                {
+                    var parts = text.Split('|', 3);
+                    if (parts.Length == 3 && parts[1] == userId && (parts[2] == "0" || parts[2] == "1"))
+                        await BroadcastAsync(room, userId, payload, WebSocketMessageType.Text, context.RequestAborted);
+                    continue;
+                }
                 if (text.StartsWith("PROFILE|", StringComparison.Ordinal))
                 {
                     var profileName = text[8..];
