@@ -581,11 +581,14 @@ rmdir /S /Q "{tempRoot}"
                         try
                         {
                             var bytes = Convert.FromBase64String(text[(separator + 1)..]);
-                            if (bytes.Length is > 0 and <= 45 * 1024)
+                            if (bytes.Length <= 45 * 1024)
                             {
                                 Dispatcher.Invoke(() =>
                                 {
-                                    _participantAvatarBytes[peerId] = bytes;
+                                    if (bytes.Length == 0)
+                                        _participantAvatarBytes.Remove(peerId);
+                                    else
+                                        _participantAvatarBytes[peerId] = bytes;
                                     RefreshParticipants();
                                 });
                             }
@@ -1483,8 +1486,9 @@ rmdir /S /Q "{tempRoot}"
             _myAvatarBytes = pendingAvatarBytes;
             ProfileAvatarImage.Source = _myAvatarBytes == null ? null : CreateAvatarImage(_myAvatarBytes);
             _participantAvatarBytes[_friendCode] = _myAvatarBytes ?? Array.Empty<byte>();
-            if (_relaySocket?.State == WebSocketState.Open && _myAvatarBytes is { Length: > 0 })
-                _ = SendRoomTextAsync("AVATAR|" + _friendCode + "|" + Convert.ToBase64String(_myAvatarBytes));
+            if (_relaySocket?.State == WebSocketState.Open)
+                _ = SendRoomTextAsync("AVATAR|" + _friendCode + "|" +
+                    (_myAvatarBytes is { Length: > 0 } ? Convert.ToBase64String(_myAvatarBytes) : ""));
             _profileName = value;
             ProfileNameText.Text = value;
             UserNameBox.Text = value;
