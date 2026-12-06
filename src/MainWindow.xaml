@@ -67,7 +67,7 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <TextBlock Grid.Row="3" Text="KIRI Voice  •  версия 0.4.2" Foreground="#707684" FontSize="10"/>
+                <TextBlock Grid.Row="3" Text="KIRI Voice  •  версия 4.2" Foreground="#707684" FontSize="10"/>
             </Grid>
         </Border>
         <Grid Grid.Column="1" Margin="26,20,26,20">
