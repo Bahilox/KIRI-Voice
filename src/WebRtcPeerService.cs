@@ -14,6 +14,8 @@ public sealed class WebRtcPeerService : IAsyncDisposable
     {
         public required RTCPeerConnection Connection { get; init; }
         public required WindowsAudioEndPoint Audio { get; init; }
+        public required AudioEncoder Encoder { get; init; }
+        public AudioFormat? Format { get; set; }
         public readonly ConcurrentQueue<RTCIceCandidateInit> PendingCandidates = new();
         public bool RemoteDescriptionSet;
     }
@@ -34,12 +36,10 @@ public sealed class WebRtcPeerService : IAsyncDisposable
 
     public event Action<string>? StatusChanged;
     public event Action<string, bool>? SpeakingChanged;
-    private readonly AudioEncoder _audioEncoder;
     private readonly int _inputDeviceIndex;
     private readonly Dictionary<string, bool> _speakingStates = new();
     private readonly Dictionary<string, int> _remoteVoiceFrames = new();
     private readonly Dictionary<string, int> _remoteSilenceFrames = new();
-    private AudioFormat? _negotiatedFormat;
     private bool _localSpeaking;
     private int _localVoiceFrames;
     private int _localSilenceFrames;
@@ -49,7 +49,6 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         _localId = localId;
         _sendSignal = sendSignal;
         _inputDeviceIndex = inputDeviceIndex;
-        _audioEncoder = new AudioEncoder(includeOpus: false);
     }
 
     public async Task CreateOfferAsync(string remoteId)
@@ -74,14 +73,14 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         audio.OnAudioSourceEncodedSample += (duration, sample) =>
         {
             pc.SendAudio(duration, sample);
-            if (_negotiatedFormat != null)
-                UpdateSpeaking(_localId, MeasureVoice(sample, _negotiatedFormat), true);
+            if (peer.Format != null)
+                UpdateSpeaking(_localId, MeasureVoice(encoder, sample, peer.Format), true);
         };
         pc.OnAudioFormatsNegotiated += formats =>
         {
             if (formats.Count > 0)
             {
-                _negotiatedFormat = formats[0];
+                peer.Format = formats[0];
                 audio.SetAudioSourceFormat(formats[0]);
                 audio.SetAudioSinkFormat(formats[0]);
             }
@@ -92,8 +91,8 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             {
                 audio.GotAudioRtp(remote, packet.Header.SyncSource, packet.Header.SequenceNumber,
                     packet.Header.Timestamp, packet.Header.PayloadType, packet.Header.MarkerBit == 1, packet.Payload);
-                if (_negotiatedFormat != null)
-                    UpdateSpeaking(remoteId, MeasureVoice(packet.Payload, _negotiatedFormat), false);
+                if (peer.Format != null)
+                    UpdateSpeaking(remoteId, MeasureVoice(encoder, packet.Payload, peer.Format), false);
             }
         };
         pc.onicecandidate += candidate =>
@@ -160,11 +159,11 @@ public sealed class WebRtcPeerService : IAsyncDisposable
 
 
 
-    private bool MeasureVoice(byte[] encoded, AudioFormat format)
+    private bool MeasureVoice(AudioEncoder encoder, byte[] encoded, AudioFormat format)
     {
         try
         {
-            var pcm = _audioEncoder.DecodeAudio(encoded, format);
+            var pcm = encoder.DecodeAudio(encoded, format);
             if (pcm.Length == 0) return false;
             double sum = 0;
             foreach (var sample in pcm)
@@ -232,6 +231,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         {
             peer.Connection.Close("application shutdown");
             await peer.Audio.Close();
+            peer.Encoder.Dispose();
         }
         _peers.Clear();
     }
