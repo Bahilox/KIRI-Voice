@@ -19,6 +19,9 @@ public sealed class WebRtcPeerService : IAsyncDisposable
 
     private readonly string _localId;
     private readonly Func<string, string, Task> _sendSignal;
+    private readonly int _audioInputDeviceIndex;
+    private volatile bool _microphoneEnabled;
+    private readonly ConcurrentDictionary<string, System.Threading.Timer> _speakingTimers = new();
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
     private readonly RTCConfiguration _configuration = new()
     {
@@ -110,6 +113,8 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             audio.Close();
             return _peers[remoteId];
         }
+        if (_microphoneEnabled)
+            _ = audio.StartAudio();
         return peer;
     }
 
@@ -191,20 +196,28 @@ public sealed class WebRtcPeerService : IAsyncDisposable
 
     public async Task StartMicrophoneAsync()
     {
+        _microphoneEnabled = true;
         foreach (var peer in _peers.Values)
             await peer.Audio.StartAudio();
+        StatusChanged?.Invoke("Микрофон включён.");
     }
 
     public async Task StopMicrophoneAsync()
     {
+        _microphoneEnabled = false;
         foreach (var peer in _peers.Values)
             await peer.Audio.PauseAudio();
+        SpeakingChanged?.Invoke(_localId, false);
+        StatusChanged?.Invoke("Микрофон выключен.");
     }
 
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
+        _microphoneEnabled = false;
+        foreach (var timer in _speakingTimers.Values) timer.Dispose();
+        _speakingTimers.Clear();
         foreach (var peer in _peers.Values)
         {
             peer.Connection.Close("application shutdown");
