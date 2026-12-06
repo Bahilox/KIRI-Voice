@@ -1,9 +1,14 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
+using System.Security.Cryptography;
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
+var relayToken = builder.Configuration["KIRI_RELAY_TOKEN"];
+if (string.IsNullOrWhiteSpace(relayToken) || relayToken.Length < 32)
+    throw new InvalidOperationException("KIRI_RELAY_TOKEN must be configured with at least 32 characters.");
+var relayTokenBytes = Encoding.UTF8.GetBytes(relayToken);
 
 app.UseWebSockets(new WebSocketOptions
 {
@@ -15,7 +20,7 @@ app.MapGet("/", () => Results.Json(new
     name = "KIRI Voice Relay",
     status = "online",
     protocol = "WebSocket",
-    note = "Development relay only. Do not expose publicly until authentication and TLS deployment are configured."
+    authentication = "required"
 }));
 
 var rooms = new ConcurrentDictionary<string, ConcurrentDictionary<string, WebSocket>>();
@@ -27,6 +32,12 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
 
     if (!IsSafeToken(roomId) || !IsSafeToken(userId))
         return Results.BadRequest("Room and user IDs may contain only letters, digits, '-' and '_'.");
+
+    var suppliedToken = context.Request.Headers["X-Kiri-Token"].ToString();
+    var suppliedTokenBytes = Encoding.UTF8.GetBytes(suppliedToken);
+    if (suppliedTokenBytes.Length != relayTokenBytes.Length ||
+        !CryptographicOperations.FixedTimeEquals(suppliedTokenBytes, relayTokenBytes))
+        return Results.Unauthorized();
 
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
     var room = rooms.GetOrAdd(roomId, _ => new ConcurrentDictionary<string, WebSocket>());
