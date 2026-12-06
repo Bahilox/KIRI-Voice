@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _serverCts;
     private ClientWebSocket? _relaySocket;
     private VoiceChatService? _voiceChat;
+    private LocalLanVoiceService? _localVoiceChat;
     private bool _microphoneEnabled;
 
     public MainWindow()
@@ -186,47 +187,25 @@ rmdir /S /Q "{tempRoot}"
     }
     private async void ListenButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_listener != null)
+        if (_localVoiceChat != null || _relaySocket != null)
         {
-            StatusText.Text = "Ожидание подключений уже запущено.";
+            StatusText.Text = "Сначала заверши текущее соединение.";
             return;
         }
-
         try
         {
-            _serverCts = new CancellationTokenSource();
-            _listener = new TcpListener(IPAddress.Any, Port);
-            _listener.Start();
-            NetworkStatusText.Text = "в—Џ  Ожидает подключения";
+            _localVoiceChat = await LocalLanVoiceService.StartHostAsync(Port);
+            NetworkStatusText.Text = "● Локальный сервер запущен";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
-            CallStatusText.Text = $"Ожидание на порту {Port}";
-            StatusText.Text = $"Сервер запущен. Ожидаю подключение на порту {Port}...";
-
-            while (!_serverCts.IsCancellationRequested)
-            {
-                var incoming = await _listener.AcceptTcpClientAsync(_serverCts.Token);
-                if (_client != null)
-                {
-                    using var rejectWriter = new StreamWriter(incoming.GetStream(), Encoding.UTF8) { AutoFlush = true };
-                    await rejectWriter.WriteLineAsync("BUSY");
-                    incoming.Close();
-                    continue;
-                }
-
-                _client = incoming;
-                _ = HandleClientAsync(incoming);
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (SocketException ex)
-        {
-            StatusText.Text = $"Ошибка сервера: {ex.Message}";
-            StopServer();
+            CallStatusText.Text = $"Ожидание участников на порту {Port}";
+            PeerNameText.Text = "Ты — ведущий звонка";
+            PeerDetailsText.Text = "Участники из той же локальной сети могут подключиться по твоему IPv4.";
+            StatusText.Text = "Локальный голосовой сервер запущен. Для интернета потребуется проброс порта на роутере.";
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Ошибка: {ex.Message}";
-            StopServer();
+            _localVoiceChat = null;
+            StatusText.Text = $"Не удалось запустить локальный сервер: {ex.Message}";
         }
     }
 
@@ -277,53 +256,31 @@ rmdir /S /Q "{tempRoot}"
 
     private async void ConnectButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_client != null || _relaySocket != null)
+        if (_localVoiceChat != null || _relaySocket != null)
         {
             StatusText.Text = "Сначала отключись от текущего соединения.";
             return;
         }
-
         var ip = IpAddressBox.Text.Trim();
-        var name = UserNameBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(ip))
         {
-            StatusText.Text = "Укажи своё имя.";
+            StatusText.Text = "Укажи IP-адрес компьютера ведущего.";
             return;
         }
-
         try
         {
-            StatusText.Text = $"Подключаюсь к {ip}:{Port}...";
-            var client = new TcpClient();
-            await client.ConnectAsync(ip, Port);
-            _client = client;
-            var stream = client.GetStream();
-            _writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-            var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
-            await _writer.WriteLineAsync($"HELLO|{name}");
-            var response = await reader.ReadLineAsync();
-
-            if (response != "WELCOME")
-            {
-                client.Close();
-                _client = null;
-                StatusText.Text = response == "BUSY" ? "Сервер уже занят другим подключением." : "Сервер не подтвердил подключение.";
-                return;
-            }
-
-            NetworkStatusText.Text = "в—Џ  Подключено";
+            StatusText.Text = $"Подключаюсь к локальному серверу {ip}:{Port}...";
+            _localVoiceChat = await LocalLanVoiceService.JoinAsync(ip, Port);
+            NetworkStatusText.Text = "● Подключено к локальному серверу";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
-            PeerNameText.Text = "Соединение установлено";
-            PeerDetailsText.Text = $"Подключено к {ip}:{Port}";
-            CallStatusText.Text = "TCP-соединение активно";
-            StatusText.Text = $"Успешно подключились к {ip}.";
-
-            _ = MonitorClientAsync(client, reader);
+            PeerNameText.Text = "Локальный голосовой звонок";
+            PeerDetailsText.Text = $"Сервер: {ip}:{Port}";
+            CallStatusText.Text = "Голосовое соединение активно";
+            StatusText.Text = "Подключено. Включи микрофон.";
         }
         catch (Exception ex)
         {
-            _client?.Close();
-            _client = null;
+            _localVoiceChat = null;
             StatusText.Text = $"Не удалось подключиться: {ex.Message}";
         }
     }
@@ -490,6 +447,7 @@ rmdir /S /Q "{tempRoot}"
         _client?.Close();
         _client = null;
         _writer = null;
+        if (_localVoiceChat != null) { await _localVoiceChat.DisposeAsync(); _localVoiceChat = null; }
         if (_voiceChat != null)
         {
             await _voiceChat.DisposeAsync();
@@ -523,17 +481,17 @@ rmdir /S /Q "{tempRoot}"
 
     private void MicrophoneButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_relaySocket?.State != WebSocketState.Open || _voiceChat == null)
+        if (_localVoiceChat == null && (_relaySocket?.State != WebSocketState.Open || _voiceChat == null))
         {
-            StatusText.Text = "Сначала подключись к интернет-комнате. Голосовой чат работает через WebSocket-сервер.";
+            StatusText.Text = "Сначала подключись к локальному или интернет-звонку.";
             return;
         }
-
         try
         {
             if (!_microphoneEnabled)
             {
-                _voiceChat.StartMicrophone();
+                if (_localVoiceChat != null) _localVoiceChat.StartMicrophone();
+                else _voiceChat!.StartMicrophone();
                 _microphoneEnabled = true;
                 MicrophoneButton.Content = "Микрофон: вкл.";
                 MicrophoneButton.Background = System.Windows.Media.Brushes.ForestGreen;
@@ -541,7 +499,8 @@ rmdir /S /Q "{tempRoot}"
             }
             else
             {
-                _voiceChat.StopMicrophone();
+                if (_localVoiceChat != null) _localVoiceChat.StopMicrophone();
+                else _voiceChat!.StopMicrophone();
                 _microphoneEnabled = false;
                 MicrophoneButton.Content = "Микрофон: выкл.";
                 MicrophoneButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(69, 74, 86));
