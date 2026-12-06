@@ -18,6 +18,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         public required AudioEncoder Encoder { get; init; }
         public AudioFormat? Format { get; set; }
         public int RemoteVolumePercent { get; set; } = 100;
+        public RTCDataChannel? FileChannel { get; set; }
         public RTCDataChannel? ScreenChannel { get; set; }
         public RTCDataChannel? SystemAudioChannel { get; set; }
         public WaveOut? SystemAudioOutput { get; set; }
@@ -48,6 +49,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
 
     public event Action<string>? StatusChanged;
     public event Action<string, bool>? SpeakingChanged;
+    public event Action<string, byte[]>? FilePacketReceived;
     public event Action<string, byte[]>? ScreenFrameReceived;
     private readonly int _inputDeviceIndex;
     private readonly int _outputDeviceIndex;
@@ -98,9 +100,13 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         });
         peer.SystemAudioChannel = systemAudioChannelTask.GetAwaiter().GetResult();
         peer.SystemAudioChannel.onmessage += (_, _, data) => ReceiveSystemAudio(peer, data);
+        peer.FileChannel = pc.createDataChannel("kiri-files", new RTCDataChannelInit { ordered = true }).GetAwaiter().GetResult();
+        peer.FileChannel.onmessage += (_, _, data) => FilePacketReceived?.Invoke(remoteId, data);
         pc.ondatachannel += channel =>
         {
-            if (string.Equals(channel.label, "kiri-screen", StringComparison.Ordinal))
+            if (string.Equals(channel.label, "kiri-files", StringComparison.Ordinal))
+                channel.onmessage += (_, _, data) => FilePacketReceived?.Invoke(remoteId, data);
+            else if (string.Equals(channel.label, "kiri-screen", StringComparison.Ordinal))
                 channel.onmessage += (_, _, data) => ScreenFrameReceived?.Invoke(remoteId, data);
             else if (string.Equals(channel.label, "kiri-system-audio", StringComparison.Ordinal))
                 channel.onmessage += (_, _, data) => ReceiveSystemAudio(peer, data);
@@ -259,6 +265,13 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             _speakingStates[participantId] = nextRemote;
             SpeakingChanged?.Invoke(participantId, nextRemote);
         }
+    }
+
+    public bool SendFilePacket(string remoteId, byte[] packet)
+    {
+        if (packet.Length > 32 * 1024 || !_peers.TryGetValue(remoteId, out var peer) || peer.FileChannel?.IsOpened != true) return false;
+        peer.FileChannel.send(packet);
+        return true;
     }
 
     public void SendScreenFrame(byte[] jpegFrame)
