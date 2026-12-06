@@ -50,6 +50,8 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
         return Results.Empty;
     }
 
+    var existingIds = room.Keys.Where(id => id != userId).ToArray();
+    await SendTextAsync(peer, $"PEERS|{string.Join(",", existingIds)}", context.RequestAborted);
     await BroadcastAsync(room, userId, Encoding.UTF8.GetBytes($"JOIN|{userId}"), WebSocketMessageType.Text, context.RequestAborted);
     var buffer = new byte[16 * 1024];
 
@@ -72,7 +74,24 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
             } while (!result.EndOfMessage);
 
             if (result.MessageType == WebSocketMessageType.Close) break;
-            await BroadcastAsync(room, userId, message.ToArray(), result.MessageType, context.RequestAborted);
+            var payload = message.ToArray();
+            if (result.MessageType == WebSocketMessageType.Text)
+            {
+                var text = Encoding.UTF8.GetString(payload);
+                if (text.StartsWith("SIGNAL|", StringComparison.Ordinal))
+                {
+                    var separator = text.IndexOf('|', 7);
+                    if (separator > 7)
+                    {
+                        var targetId = text[7..separator];
+                        var signalPayload = text[(separator + 1)..];
+                        if (room.TryGetValue(targetId, out var target))
+                            await SendTextAsync(target, $"SIGNAL|{userId}|{signalPayload}", context.RequestAborted);
+                    }
+                    continue;
+                }
+            }
+            await BroadcastAsync(room, userId, payload, result.MessageType, context.RequestAborted);
         }
     }
     catch (OperationCanceledException) { }
@@ -88,6 +107,9 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
 });
 
 app.Run();
+
+static Task SendTextAsync(Peer peer, string text, CancellationToken token) =>
+    peer.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, token);
 
 static bool IsSafeToken(string value) =>
     !string.IsNullOrWhiteSpace(value) && value.Length <= 64 &&
