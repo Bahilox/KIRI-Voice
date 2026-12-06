@@ -3,7 +3,7 @@
   "enabled": false,
   "channel": "stable",
   "version": "0.0.0",
-  "releaseNotes": "Автоматические обновления пока не активированы.",
+  "releaseNotes": "Публичная сборка будет опубликована после синхронизации исходников клиента.",
   "downloadUrl": "",
   "sha256": "",
   "publishedAt": null,
