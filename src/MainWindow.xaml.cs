@@ -188,7 +188,7 @@ rmdir /S /Q "{tempRoot}"
     {
         if (_listener != null)
         {
-            StatusText.Text = "РћР¶РёРґР°РЅРёРµ РїРѕРґРєР»СЋС‡РµРЅРёР№ СѓР¶Рµ Р·Р°РїСѓС‰РµРЅРѕ.";
+            StatusText.Text = "Ожидание подключений уже запущено.";
             return;
         }
 
@@ -197,10 +197,10 @@ rmdir /S /Q "{tempRoot}"
             _serverCts = new CancellationTokenSource();
             _listener = new TcpListener(IPAddress.Any, Port);
             _listener.Start();
-            NetworkStatusText.Text = "в—Џ  РћР¶РёРґР°РµС‚ РїРѕРґРєР»СЋС‡РµРЅРёСЏ";
+            NetworkStatusText.Text = "в—Џ  Ожидает подключения";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
-            CallStatusText.Text = $"РћР¶РёРґР°РЅРёРµ РЅР° РїРѕСЂС‚Сѓ {Port}";
-            StatusText.Text = $"РЎРµСЂРІРµСЂ Р·Р°РїСѓС‰РµРЅ. РћР¶РёРґР°СЋ РїРѕРґРєР»СЋС‡РµРЅРёРµ РЅР° РїРѕСЂС‚Сѓ {Port}...";
+            CallStatusText.Text = $"Ожидание на порту {Port}";
+            StatusText.Text = $"Сервер запущен. Ожидаю подключение на порту {Port}...";
 
             while (!_serverCts.IsCancellationRequested)
             {
@@ -220,12 +220,12 @@ rmdir /S /Q "{tempRoot}"
         catch (OperationCanceledException) { }
         catch (SocketException ex)
         {
-            StatusText.Text = $"РћС€РёР±РєР° СЃРµСЂРІРµСЂР°: {ex.Message}";
+            StatusText.Text = $"Ошибка сервера: {ex.Message}";
             StopServer();
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"РћС€РёР±РєР°: {ex.Message}";
+            StatusText.Text = $"Ошибка: {ex.Message}";
             StopServer();
         }
     }
@@ -238,16 +238,16 @@ rmdir /S /Q "{tempRoot}"
             _writer = new StreamWriter(client.GetStream(), new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
             var hello = await reader.ReadLineAsync();
             if (hello == null || !hello.StartsWith("HELLO|"))
-                throw new IOException("РќРµ РїРѕР»СѓС‡РµРЅРѕ РёРјСЏ РїРѕР»СЊР·РѕРІР°С‚РµР»СЏ.");
+                throw new IOException("Не получено имя пользователя.");
 
             var peerName = hello[6..];
             Dispatcher.Invoke(() =>
             {
                 PeerNameText.Text = peerName;
-                PeerDetailsText.Text = $"РџРѕРґРєР»СЋС‡С‘РЅ: {client.Client.RemoteEndPoint}";
-                CallStatusText.Text = "РЎРѕРµРґРёРЅРµРЅРёРµ СѓСЃС‚Р°РЅРѕРІР»РµРЅРѕ";
-                StatusText.Text = $"РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ {peerName} РїРѕРґРєР»СЋС‡РёР»СЃСЏ!";
-                NetworkStatusText.Text = "в—Џ  РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ РїРѕРґРєР»СЋС‡С‘РЅ";
+                PeerDetailsText.Text = $"Подключён: {client.Client.RemoteEndPoint}";
+                CallStatusText.Text = "Соединение установлено";
+                StatusText.Text = $"Пользователь {peerName} подключился!";
+                NetworkStatusText.Text = "в—Џ  Пользователь подключён";
             });
 
             await _writer.WriteLineAsync("WELCOME");
@@ -255,7 +255,7 @@ rmdir /S /Q "{tempRoot}"
         }
         catch (Exception ex)
         {
-            Dispatcher.Invoke(() => StatusText.Text = $"РЎРѕРµРґРёРЅРµРЅРёРµ Р·Р°РІРµСЂС€РµРЅРѕ: {ex.Message}");
+            Dispatcher.Invoke(() => StatusText.Text = $"Соединение завершено: {ex.Message}");
         }
         finally
         {
@@ -265,10 +265,10 @@ rmdir /S /Q "{tempRoot}"
                 _writer = null;
                 Dispatcher.Invoke(() =>
                 {
-                    PeerNameText.Text = "РџРѕРєР° РЅРёРєС‚Рѕ РЅРµ РїРѕРґРєР»СЋС‡С‘РЅ";
-                    PeerDetailsText.Text = "Р—РґРµСЃСЊ РїРѕСЏРІРёС‚СЃСЏ РёРЅС„РѕСЂРјР°С†РёСЏ Рѕ РїРѕРґРєР»СЋС‡РµРЅРёРё.";
-                    CallStatusText.Text = "РћР¶РёРґР°РЅРёРµ СЃРѕРµРґРёРЅРµРЅРёСЏ";
-                    NetworkStatusText.Text = _listener == null ? "в—Џ  РќРµ РїРѕРґРєР»СЋС‡С‘РЅ" : "в—Џ  РћР¶РёРґР°РµС‚ РїРѕРґРєР»СЋС‡РµРЅРёСЏ";
+                    PeerNameText.Text = "Пока никто не подключён";
+                    PeerDetailsText.Text = "Здесь появится информация о подключении.";
+                    CallStatusText.Text = "Ожидание соединения";
+                    NetworkStatusText.Text = _listener == null ? "в—Џ  Не подключён" : "в—Џ  Ожидает подключения";
                 });
             }
             client.Close();
@@ -279,7 +279,7 @@ rmdir /S /Q "{tempRoot}"
     {
         if (_client != null || _relaySocket != null)
         {
-            StatusText.Text = "РЎРЅР°С‡Р°Р»Р° РѕС‚РєР»СЋС‡РёСЃСЊ РѕС‚ С‚РµРєСѓС‰РµРіРѕ СЃРѕРµРґРёРЅРµРЅРёСЏ.";
+            StatusText.Text = "Сначала отключись от текущего соединения.";
             return;
         }
 
@@ -287,13 +287,13 @@ rmdir /S /Q "{tempRoot}"
         var name = UserNameBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            StatusText.Text = "РЈРєР°Р¶Рё СЃРІРѕС‘ РёРјСЏ.";
+            StatusText.Text = "Укажи своё имя.";
             return;
         }
 
         try
         {
-            StatusText.Text = $"РџРѕРґРєР»СЋС‡Р°СЋСЃСЊ Рє {ip}:{Port}...";
+            StatusText.Text = $"Подключаюсь к {ip}:{Port}...";
             var client = new TcpClient();
             await client.ConnectAsync(ip, Port);
             _client = client;
@@ -307,16 +307,16 @@ rmdir /S /Q "{tempRoot}"
             {
                 client.Close();
                 _client = null;
-                StatusText.Text = response == "BUSY" ? "РЎРµСЂРІРµСЂ СѓР¶Рµ Р·Р°РЅСЏС‚ РґСЂСѓРіРёРј РїРѕРґРєР»СЋС‡РµРЅРёРµРј." : "РЎРµСЂРІРµСЂ РЅРµ РїРѕРґС‚РІРµСЂРґРёР» РїРѕРґРєР»СЋС‡РµРЅРёРµ.";
+                StatusText.Text = response == "BUSY" ? "Сервер уже занят другим подключением." : "Сервер не подтвердил подключение.";
                 return;
             }
 
-            NetworkStatusText.Text = "в—Џ  РџРѕРґРєР»СЋС‡РµРЅРѕ";
+            NetworkStatusText.Text = "в—Џ  Подключено";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
-            PeerNameText.Text = "РЎРѕРµРґРёРЅРµРЅРёРµ СѓСЃС‚Р°РЅРѕРІР»РµРЅРѕ";
-            PeerDetailsText.Text = $"РџРѕРґРєР»СЋС‡РµРЅРѕ Рє {ip}:{Port}";
-            CallStatusText.Text = "TCP-СЃРѕРµРґРёРЅРµРЅРёРµ Р°РєС‚РёРІРЅРѕ";
-            StatusText.Text = $"РЈСЃРїРµС€РЅРѕ РїРѕРґРєР»СЋС‡РёР»РёСЃСЊ Рє {ip}.";
+            PeerNameText.Text = "Соединение установлено";
+            PeerDetailsText.Text = $"Подключено к {ip}:{Port}";
+            CallStatusText.Text = "TCP-соединение активно";
+            StatusText.Text = $"Успешно подключились к {ip}.";
 
             _ = MonitorClientAsync(client, reader);
         }
@@ -324,7 +324,7 @@ rmdir /S /Q "{tempRoot}"
         {
             _client?.Close();
             _client = null;
-            StatusText.Text = $"РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕРґРєР»СЋС‡РёС‚СЊСЃСЏ: {ex.Message}";
+            StatusText.Text = $"Не удалось подключиться: {ex.Message}";
         }
     }
 
@@ -340,11 +340,11 @@ rmdir /S /Q "{tempRoot}"
                 _writer = null;
                 Dispatcher.Invoke(() =>
                 {
-                    NetworkStatusText.Text = "в—Џ  РќРµ РїРѕРґРєР»СЋС‡С‘РЅ";
-                    PeerNameText.Text = "РџРѕРєР° РЅРёРєС‚Рѕ РЅРµ РїРѕРґРєР»СЋС‡С‘РЅ";
-                    PeerDetailsText.Text = "РЎРѕРµРґРёРЅРµРЅРёРµ Р·Р°РєСЂС‹С‚Рѕ.";
-                    CallStatusText.Text = "РћР¶РёРґР°РЅРёРµ СЃРѕРµРґРёРЅРµРЅРёСЏ";
-                    StatusText.Text = "РЎРѕР±РµСЃРµРґРЅРёРє РѕС‚РєР»СЋС‡РёР»СЃСЏ.";
+                    NetworkStatusText.Text = "в—Џ  Не подключён";
+                    PeerNameText.Text = "Пока никто не подключён";
+                    PeerDetailsText.Text = "Соединение закрыто.";
+                    CallStatusText.Text = "Ожидание соединения";
+                    StatusText.Text = "Собеседник отключился.";
                 });
             }
             client.Close();
@@ -355,7 +355,7 @@ rmdir /S /Q "{tempRoot}"
     {
         if (_client != null || _listener != null || _relaySocket != null)
         {
-            StatusText.Text = "РЎРЅР°С‡Р°Р»Р° Р·Р°РІРµСЂС€Рё С‚РµРєСѓС‰РµРµ Р»РѕРєР°Р»СЊРЅРѕРµ РёР»Рё РёРЅС‚РµСЂРЅРµС‚-СЃРѕРµРґРёРЅРµРЅРёРµ.";
+            StatusText.Text = "Сначала заверши текущее локальное или интернет-соединение.";
             return;
         }
 
@@ -372,14 +372,14 @@ rmdir /S /Q "{tempRoot}"
         if (!Uri.TryCreate(address, UriKind.Absolute, out var serverUri) ||
             (serverUri.Scheme != "ws" && serverUri.Scheme != "wss"))
         {
-            StatusText.Text = "РђРґСЂРµСЃ СЃРµСЂРІРµСЂР° РґРѕР»Р¶РµРЅ РЅР°С‡РёРЅР°С‚СЊСЃСЏ СЃ ws:// РёР»Рё wss://.";
+            StatusText.Text = "Адрес сервера должен начинаться с ws:// или wss://.";
             return;
         }
 
         if (room.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_') ||
             name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_'))
         {
-            StatusText.Text = "Р”Р»СЏ С‚РµСЃС‚Р° РёРјСЏ Рё РєРѕРјРЅР°С‚Р° РґРѕР»Р¶РЅС‹ СЃРѕРґРµСЂР¶Р°С‚СЊ С‚РѕР»СЊРєРѕ Р»Р°С‚РёРЅСЃРєРёРµ Р±СѓРєРІС‹, С†РёС„СЂС‹, РґРµС„РёСЃ РёР»Рё _.";
+            StatusText.Text = "Для теста имя и комната должны содержать только латинские буквы, цифры, дефис или _.";
             return;
         }
 
@@ -392,18 +392,18 @@ rmdir /S /Q "{tempRoot}"
             var socket = new ClientWebSocket();
             socket.Options.SetRequestHeader("X-Kiri-Token", relayToken);
             _relaySocket = socket;
-            StatusText.Text = $"РџРѕРґРєР»СЋС‡Р°СЋСЃСЊ Рє СЃРµСЂРІРµСЂСѓ {serverUri.Host}...";
+            StatusText.Text = $"Подключаюсь к серверу {serverUri.Host}...";
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
             DeviceCredentialStore.Save(relayToken);
             _voiceChat = new VoiceChatService(socket);
 
-            NetworkStatusText.Text = "в—Џ  РџРѕРґРєР»СЋС‡РµРЅРѕ Рє РёРЅС‚РµСЂРЅРµС‚-СЃРµСЂРІРµСЂСѓ";
+            NetworkStatusText.Text = "в—Џ  Подключено к интернет-серверу";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
-            PeerNameText.Text = $"РљРѕРјРЅР°С‚Р°: {room}";
-            PeerDetailsText.Text = $"РЎРµСЂРІРµСЂ: {serverUri.Host}";
-            CallStatusText.Text = "WebSocket-СЃРѕРµРґРёРЅРµРЅРёРµ СѓСЃС‚Р°РЅРѕРІР»РµРЅРѕ";
-            StatusText.Text = "РџРѕРґРєР»СЋС‡РµРЅРѕ. РћР¶РёРґР°РµРј РІС‚РѕСЂРѕРіРѕ СѓС‡Р°СЃС‚РЅРёРєР° РєРѕРјРЅР°С‚С‹.";
+            PeerNameText.Text = $"Комната: {room}";
+            PeerDetailsText.Text = $"Сервер: {serverUri.Host}";
+            CallStatusText.Text = "WebSocket-соединение установлено";
+            StatusText.Text = "Подключено. Ожидаем второго участника комнаты.";
 
             _ = ReceiveRelayMessagesAsync(socket);
         }
@@ -411,8 +411,8 @@ rmdir /S /Q "{tempRoot}"
         {
             _relaySocket?.Dispose();
             _relaySocket = null;
-            NetworkStatusText.Text = "в—Џ  РќРµ РїРѕРґРєР»СЋС‡С‘РЅ";
-            StatusText.Text = $"РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕРґРєР»СЋС‡РёС‚СЊСЃСЏ Рє СЃРµСЂРІРµСЂСѓ: {ex.Message}";
+            NetworkStatusText.Text = "в—Џ  Не подключён";
+            StatusText.Text = $"Не удалось подключиться к серверу: {ex.Message}";
         }
     }
 
@@ -447,26 +447,26 @@ rmdir /S /Q "{tempRoot}"
                     {
                         var peer = text[5..];
                         PeerNameText.Text = peer;
-                        PeerDetailsText.Text = "РЈС‡Р°СЃС‚РЅРёРє РїРѕРґРєР»СЋС‡РёР»СЃСЏ Рє РѕР±С‰РµР№ РєРѕРјРЅР°С‚Рµ.";
-                        StatusText.Text = $"Р’ РєРѕРјРЅР°С‚Рµ РїРѕСЏРІРёР»СЃСЏ СѓС‡Р°СЃС‚РЅРёРє: {peer}";
+                        PeerDetailsText.Text = "Участник подключился к общей комнате.";
+                        StatusText.Text = $"В комнате появился участник: {peer}";
                     }
                     else if (text.StartsWith("LEAVE|"))
                     {
-                        PeerNameText.Text = $"РљРѕРјРЅР°С‚Р°: {RoomIdBox.Text.Trim()}";
-                        PeerDetailsText.Text = "Р”СЂСѓРіРѕР№ СѓС‡Р°СЃС‚РЅРёРє РѕС‚РєР»СЋС‡РёР»СЃСЏ.";
-                        StatusText.Text = "РЈС‡Р°СЃС‚РЅРёРє РїРѕРєРёРЅСѓР» РєРѕРјРЅР°С‚Сѓ.";
+                        PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
+                        PeerDetailsText.Text = "Другой участник отключился.";
+                        StatusText.Text = "Участник покинул комнату.";
                     }
                     else
                     {
-                        PeerDetailsText.Text = "РџРѕР»СѓС‡РµРЅРѕ СЃРѕРѕР±С‰РµРЅРёРµ РѕС‚ СѓС‡Р°СЃС‚РЅРёРєР°.";
-                        StatusText.Text = $"РџРѕР»СѓС‡РµРЅРѕ СЃРѕРѕР±С‰РµРЅРёРµ ({message.Length} Р±Р°Р№С‚).";
+                        PeerDetailsText.Text = "Получено сообщение от участника.";
+                        StatusText.Text = $"Получено сообщение ({message.Length} байт).";
                     }
                 });
             }
         }
         catch (Exception ex)
         {
-            Dispatcher.Invoke(() => StatusText.Text = $"РЎРІСЏР·СЊ СЃ СЃРµСЂРІРµСЂРѕРј РїСЂРµСЂРІР°РЅР°: {ex.Message}");
+            Dispatcher.Invoke(() => StatusText.Text = $"Связь с сервером прервана: {ex.Message}");
         }
         finally
         {
@@ -475,9 +475,9 @@ rmdir /S /Q "{tempRoot}"
                 _relaySocket = null;
                 Dispatcher.Invoke(() =>
                 {
-                    NetworkStatusText.Text = "в—Џ  РќРµ РїРѕРґРєР»СЋС‡С‘РЅ";
+                    NetworkStatusText.Text = "в—Џ  Не подключён";
                     NetworkStatusText.Foreground = System.Windows.Media.Brushes.Orange;
-                    CallStatusText.Text = "РЎРѕРµРґРёРЅРµРЅРёРµ СЃ СЃРµСЂРІРµСЂРѕРј Р·Р°РєСЂС‹С‚Рѕ";
+                    CallStatusText.Text = "Соединение с сервером закрыто";
                 });
             }
             socket.Dispose();
@@ -504,12 +504,12 @@ rmdir /S /Q "{tempRoot}"
             _relaySocket = null;
         }
         StopServer();
-        NetworkStatusText.Text = "в—Џ  РќРµ РїРѕРґРєР»СЋС‡С‘РЅ";
+        NetworkStatusText.Text = "в—Џ  Не подключён";
         NetworkStatusText.Foreground = System.Windows.Media.Brushes.Orange;
-        PeerNameText.Text = "РџРѕРєР° РЅРёРєС‚Рѕ РЅРµ РїРѕРґРєР»СЋС‡С‘РЅ";
-        PeerDetailsText.Text = "РЎРѕРµРґРёРЅРµРЅРёРµ Р·Р°РєСЂС‹С‚Рѕ.";
-        CallStatusText.Text = "РћР¶РёРґР°РЅРёРµ СЃРѕРµРґРёРЅРµРЅРёСЏ";
-        StatusText.Text = "РЎРѕРµРґРёРЅРµРЅРёРµ РѕСЃС‚Р°РЅРѕРІР»РµРЅРѕ.";
+        PeerNameText.Text = "Пока никто не подключён";
+        PeerDetailsText.Text = "Соединение закрыто.";
+        CallStatusText.Text = "Ожидание соединения";
+        StatusText.Text = "Соединение остановлено.";
     }
 
     private void StopServer()
