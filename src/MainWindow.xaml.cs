@@ -911,6 +911,33 @@ rmdir /S /Q "{tempRoot}"
         StatusText.Text = "Твой код друга скопирован. Отправь его знакомому.";
     }
 
+
+    private void OpenAddFriendPanelButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Window
+        {
+            Title = "Добавить друга или войти в комнату", Width = 430, Height = 270,
+            Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize, Background = new SolidColorBrush(Color.FromRgb(30, 31, 37)),
+            Foreground = Brushes.White
+        };
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(new TextBlock { Text = "ID ДРУГА", Foreground = Brushes.Gray, FontSize = 10, FontWeight = FontWeights.Bold });
+        var friendId = new TextBox { Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(9), Background = new SolidColorBrush(Color.FromRgb(23, 24, 29)), Foreground = Brushes.White };
+        panel.Children.Add(friendId);
+        var add = new Button { Content = "Добавить друга", Padding = new Thickness(12, 7, 12, 7), HorizontalAlignment = HorizontalAlignment.Left };
+        add.Click += (_, _) => { AddFriendByCode(friendId.Text); if (_friends.Any(f => f.Id == friendId.Text.Trim().ToLowerInvariant())) dialog.Close(); };
+        panel.Children.Add(add);
+        panel.Children.Add(new TextBlock { Text = "ИЛИ ПОДКЛЮЧИТЬСЯ ПО КОДОВОМУ СЛОВУ", Foreground = Brushes.Gray, FontSize = 10, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 18, 0, 0) });
+        var phrase = new TextBox { Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(9), Background = new SolidColorBrush(Color.FromRgb(23, 24, 29)), Foreground = Brushes.White };
+        panel.Children.Add(phrase);
+        var connect = new Button { Content = "Подключиться", Padding = new Thickness(12, 7, 12, 7), HorizontalAlignment = HorizontalAlignment.Left };
+        connect.Click += (_, _) => { RoomIdBox.Text = phrase.Text; dialog.Close(); ConnectInternetButton_Click(this, new RoutedEventArgs()); };
+        panel.Children.Add(connect);
+        dialog.Content = panel;
+        dialog.ShowDialog();
+    }
+
     private void AddFriendButton_Click(object sender, RoutedEventArgs e)
     {
         AddFriendByCode(FriendCodeInput.Text);
