@@ -755,12 +755,14 @@ rmdir /S /Q "{tempRoot}"
         panel.Children.Add(participants);
         var note = new TextBlock
         {
-            Text = "Автовыбор сравнивает задержку до сервера сигнализации Render. Это пока не измерение скорости отдачи и не перенос голосового трафика через выбранный ПК.",
+            Text = "Автовыбор сравнивает задержку до сервера сигнализации Render. Это пока не измерение скорости отдачи и не перенос голосового трафика через выбранный ПК. Управлять выбором может только текущий координатор комнаты.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 0, 0, 14)
         };
         panel.Children.Add(note);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var apply = new Button { Content = "Применить", Padding = new Thickness(16, 8), Background = new SolidColorBrush(Color.FromRgb(88, 101, 242)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        apply.IsEnabled = _currentRoomHostId == _friendCode;
+        if (!apply.IsEnabled) apply.ToolTip = "Изменять режим и передавать роль может только текущий координатор комнаты.";
         apply.Click += async (_, _) =>
         {
             var selectedMode = (mode.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "auto";
