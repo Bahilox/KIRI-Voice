@@ -24,7 +24,6 @@ public partial class MainWindow
         try
         {
             var info = new FileInfo(picker.FileName);
-            if (info.Length > AttachmentStore.MaxFileSize) throw new IOException("Максимум 25 МБ на файл.");
             _pendingAttachment = info.FullName;
             AttachmentNameText.Text = $"{info.Name} · {FormatFileSize(info.Length)}";
             AttachmentPreviewImage.Source = LoadAttachmentImage(info.FullName);
@@ -104,7 +103,7 @@ public partial class MainWindow
         try
         {
             await using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, AttachmentStore.ChunkSize, true);
-            if (source.Length > AttachmentStore.MaxFileSize) throw new IOException("Максимум 25 МБ на файл.");
+            AttachmentStore.EnsureSpace(source.Length, AttachmentStore.GetAvailableSpace());
             var name = AttachmentStore.SafeName(Path.GetFileName(sourcePath));
             localPath = AttachmentStore.NewPath(name) + ".partial";
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -117,10 +116,11 @@ public partial class MainWindow
                 while ((count = await source.ReadAsync(buffer)) > 0)
                 {
                     hash.AppendData(buffer, 0, count);
+                    AttachmentStore.EnsureSpace(count, AttachmentStore.GetAvailableSpace());
                     await copy.WriteAsync(buffer.AsMemory(0, count));
                     await Send(new("chunk", id, Data: Convert.ToBase64String(buffer, 0, count)));
                     sent += count;
-                    StatusText.Text = $"Отправка {name}: {sent * 100 / Math.Max(1, source.Length)}%";
+                    StatusText.Text = $"Отправка {name}: {sent * 100d / Math.Max(1, source.Length):0}%";
                 }
             }
             var finalPath = localPath[..^8];
@@ -139,7 +139,7 @@ public partial class MainWindow
         finally { if (localPath != null) { try { File.Delete(localPath); } catch { } } }
     }
 
-    private static string FormatFileSize(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1048576d:0.##} МБ" : $"{bytes / 1024d:0.##} КБ";
+    private static string FormatFileSize(long bytes) => bytes >= 1024L * 1024 * 1024 ? $"{bytes / 1073741824d:0.##} ГБ" : bytes >= 1024 * 1024 ? $"{bytes / 1048576d:0.##} МБ" : $"{bytes / 1024d:0.##} КБ";
     private static BitmapImage? LoadAttachmentImage(string path)
     {
         if (!new[] { ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp" }.Contains(Path.GetExtension(path).ToLowerInvariant())) return null;
@@ -186,7 +186,7 @@ public partial class MainWindow
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(new TextBlock { Text = "Фото и файлы", FontWeight = FontWeights.Bold, Foreground = Brushes.White });
         panel.Children.Add(new TextBlock { Text = AttachmentStore.DownloadDirectory, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 10, 0, 10) });
-        panel.Children.Add(new TextBlock { Text = "Полученные файлы и копии отправленных сохраняются здесь. Удаляй ненужные файлы в этой папке, чтобы освободить место. Автозагрузка — до 1 ГБ; один файл — до 25 МБ.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+        panel.Children.Add(new TextBlock { Text = "Полученные файлы и копии отправленных сохраняются здесь. Удаляй ненужные файлы в этой папке, чтобы освободить место. Лимита размера нет. Если места на диске недостаточно, файл не скачивается.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
         var open = new Button { Content = "Показать локальные файлы", Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 12, 0, 0) };
         open.Click += (_, _) => ShowDownloads();
         panel.Children.Add(open);

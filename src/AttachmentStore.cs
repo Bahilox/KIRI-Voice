@@ -4,7 +4,26 @@ using System.Text.Json;
 namespace KiriVoice;
 public sealed class AttachmentStore : IDisposable
 {
-    public const long MaxFileSize = 25 * 1024 * 1024;
+    private readonly Func<long> _availableSpace;
+    public AttachmentStore(Func<long>? availableSpace = null)
+    { _availableSpace = availableSpace ?? GetAvailableSpace; }
+    public static long GetAvailableSpace() => new DriveInfo(Path.GetPathRoot(Path.GetFullPath(DownloadDirectory))!).AvailableFreeSpace;
+    public static void EnsureSpace(long required, long available)
+    {
+        if (required < 0 || available < required)
+            throw new IOException("Недостаточно свободного места на диске. Файл не скачан. Освободи место и попроси отправить его повторно.");
+    }
+    private void CheckSpace(long additional = 0)
+    {
+        var available = _availableSpace();
+        foreach (var item in _incoming.Values)
+        {
+            var remaining = item.Size - item.Stream.Length;
+            EnsureSpace(remaining, available);
+            available -= remaining;
+        }
+        EnsureSpace(additional, available);
+    }
     public const int ChunkSize = 24 * 1024;
     public static string DownloadDirectory => Path.Combine(AppContext.BaseDirectory, "Downloads");
     private readonly Dictionary<string, Incoming> _incoming = new();
@@ -30,13 +49,12 @@ public sealed class AttachmentStore : IDisposable
         if (!Guid.TryParseExact(packet.Id, "N", out _)) throw new InvalidDataException("Некорректный ID вложения.");
         if (packet.Kind == "begin")
         {
-            if (packet.Size < 0 || packet.Size > MaxFileSize || packet.Name is not { Length: > 0 and <= 255 })
-                throw new InvalidDataException("Допустимый размер файла — до 25 МБ.");
+            if (packet.Size < 0 || packet.Name is not { Length: > 0 and <= 255 })
+                throw new InvalidDataException("Некорректный размер или имя файла.");
             Cancel(sender);
             if (_incoming.Count >= 4) throw new InvalidDataException("Слишком много загрузок.");
             Directory.CreateDirectory(DownloadDirectory);
-            if (Directory.EnumerateFiles(DownloadDirectory).Sum(p => new FileInfo(p).Length) + _incoming.Values.Sum(p => p.Size - p.Stream.Length) + packet.Size > 1024L * 1024 * 1024)
-                throw new IOException("Папка Downloads заполнена (1 ГБ). Освободи место в настройках хранилища.");
+            CheckSpace(packet.Size);
             var path = NewPath(packet.Name) + ".partial";
             _incoming[sender] = new Incoming(packet.Id, SafeName(packet.Name), packet.Size, path,
                 new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None));
@@ -51,7 +69,8 @@ public sealed class AttachmentStore : IDisposable
             {
                 if (packet.Data is null || packet.Data.Length > ChunkSize * 4 / 3) throw new InvalidDataException("Слишком большой блок.");
                 var bytes = Convert.FromBase64String(packet.Data);
-                if (item.Stream.Length + bytes.Length > item.Size) throw new InvalidDataException("Размер вложения не совпадает.");
+                if (bytes.Length > item.Size - item.Stream.Length) throw new InvalidDataException("Размер вложения не совпадает.");
+                CheckSpace();
                 item.Stream.Write(bytes);
             }
             else if (packet.Kind == "end")

@@ -230,7 +230,7 @@
                             </DockPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-                                <Button x:Name="AttachFileButton" Content="&#xE723;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource ControlButton}" Width="36" Height="36" ToolTip="Прикрепить фото или файл (до 25 МБ)" Click="AttachFile_Click"/>
+                                <Button x:Name="AttachFileButton" Content="&#xE723;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource ControlButton}" Width="36" Height="36" ToolTip="Прикрепить фото или файл" Click="AttachFile_Click"/>
                                 <TextBox x:Name="ChatInputBox" Grid.Column="1" Style="{StaticResource FieldStyle}" Background="Transparent" BorderThickness="0" MaxHeight="110" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" KeyDown="ChatInput_KeyDown" ToolTip="Напиши сообщение… Enter — отправить, Shift+Enter — новая строка"/>
                                 <Button x:Name="SendMessageButton" Grid.Column="2" Content="➤" Style="{StaticResource ControlButton}" Width="40" Height="36" Background="#5865F2" Click="SendChatButton_Click" ToolTip="Отправить"/>
                             </Grid>
@@ -242,7 +242,7 @@
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock x:Name="StatusText" Text="Добавь друга или подключись по кодовому слову." Foreground="#A1A6B3" FontSize="10" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.1" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.2" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
         </Grid>

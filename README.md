@@ -1,6 +1,6 @@
 # KIRI Voice
 
-**Current development version: 5.1**
+**Current development version: 5.2**
 
 KIRI Voice is a Windows voice-chat client and a relay server, developed in one repository.
 
@@ -36,10 +36,10 @@ Pushes to `main` build a Windows x64 self-contained ZIP and publish a GitHub Rel
 - The screen picker previews windows and displays, but capture quality and frame rate depend on the host PC and network.
 - Do not use for sensitive/private conversations until authentication, room access control, and abuse protection are added.
 
-## Photos and files (5.1)
+## Photos and files (5.2)
 - Use the paperclip inside the message field, review the selected file, then press Send. Enter sends; Shift+Enter adds a line.
-- Files up to 25 MB are streamed in 24 KB chunks through the room relay. Both clients and the relay must be updated. Only currently connected room members receive attachments; offline delivery and chat history are not implemented.
+- Files of any size are streamed in 24 KB chunks through the room relay. Both clients and the relay must be updated. Only currently connected room members receive attachments; offline delivery and chat history are not implemented.
 - PNG, JPEG/JFIF, GIF (first frame) and BMP have inline previews. Other formats appear as file cards.
 - Received files and sent copies are stored in `Downloads` beside `KiriVoice.exe`. Run the app from a writable folder. Settings → Storage → Show local files opens this folder; files can be deleted manually. The updater preserves it.
-- Downloads are size-limited, have unique sanitized filenames, and are checked with SHA-256 before becoming available. Partial files are removed on disconnect; interrupted transfers must be resent. Automatic incoming downloads stop when the folder reaches 1 GB.
+- Downloads have unique sanitized filenames, and are checked with SHA-256 before becoming available. Partial files are removed on disconnect; interrupted transfers must be resent. Incoming downloads are refused when free disk space is insufficient, accounting for other incoming transfers; disk space is rechecked during transfer.
 - Files are never executed automatically; the file card opens Explorer with the file selected. A successful send means the relay accepted the data, not a delivery receipt from every recipient.
