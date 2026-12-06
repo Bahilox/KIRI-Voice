@@ -20,14 +20,13 @@ public sealed class VoiceChatService : IAsyncDisposable
         _socket = socket;
         var format = new WaveFormat(48000, 16, 1);
 
-        _playback = new BufferedWaveProvider(format)
+        _playback = new BufferedWaveProvider(format, TimeSpan.FromSeconds(2))
         {
-            BufferDuration = TimeSpan.FromSeconds(2),
             DiscardOnBufferOverflow = true,
             ReadFully = true
         };
 
-        _output = new WaveOutEvent { DesiredLatency = 100, NumberOfBuffers = 3 };
+        _output = new WaveOut { BufferMilliseconds = 35, NumberOfBuffers = 3 };
         _output.Init(_playback);
         _output.Play();
 
@@ -38,7 +37,7 @@ public sealed class VoiceChatService : IAsyncDisposable
             SingleWriter = false
         });
 
-        _input = new WaveInEvent
+        _input = new WaveIn
         {
             WaveFormat = format,
             BufferMilliseconds = 20,
