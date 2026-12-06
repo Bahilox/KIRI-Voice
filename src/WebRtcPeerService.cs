@@ -40,6 +40,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
     public event Action<string, bool>? SpeakingChanged;
     public event Action<string, byte[]>? ScreenFrameReceived;
     private readonly int _inputDeviceIndex;
+    private readonly int _outputDeviceIndex;
     private readonly Dictionary<string, bool> _speakingStates = new();
     private readonly Dictionary<string, int> _remoteVoiceFrames = new();
     private readonly Dictionary<string, int> _remoteSilenceFrames = new();
@@ -47,11 +48,12 @@ public sealed class WebRtcPeerService : IAsyncDisposable
     private int _localVoiceFrames;
     private int _localSilenceFrames;
 
-    public WebRtcPeerService(string localId, Func<string, string, Task> sendSignal, int inputDeviceIndex = -1)
+    public WebRtcPeerService(string localId, Func<string, string, Task> sendSignal, int inputDeviceIndex = -1, int outputDeviceIndex = -1)
     {
         _localId = localId;
         _sendSignal = sendSignal;
         _inputDeviceIndex = inputDeviceIndex;
+        _outputDeviceIndex = outputDeviceIndex;
     }
 
     public async Task CreateOfferAsync(string remoteId)
@@ -70,7 +72,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         var pc = new RTCPeerConnection(_configuration);
         // Each peer owns its encoder and capture endpoint to keep codec state isolated.
         var encoder = new AudioEncoder(includeOpus: false);
-        var audio = new WindowsAudioEndPoint(encoder, audioInDeviceIndex: _inputDeviceIndex);
+        var audio = new WindowsAudioEndPoint(encoder, audioOutDeviceIndex: _outputDeviceIndex, audioInDeviceIndex: _inputDeviceIndex);
         var peer = new Peer { Connection = pc, Audio = audio, Encoder = encoder };
         var screenChannelTask = pc.createDataChannel("kiri-screen", new RTCDataChannelInit
         {
