@@ -44,7 +44,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
     private int _localVoiceFrames;
     private int _localSilenceFrames;
 
-    public WebRtcPeerService(string localId, Func<string, string, Task> sendSignal, int inputDeviceIndex = 0)
+    public WebRtcPeerService(string localId, Func<string, string, Task> sendSignal, int inputDeviceIndex = -1)
     {
         _localId = localId;
         _sendSignal = sendSignal;
@@ -74,7 +74,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         {
             pc.SendAudio(duration, sample);
             if (peer.Format != null)
-                UpdateSpeaking(_localId, MeasureVoice(encoder, sample, peer.Format), true);
+                UpdateSpeaking(_localId, MeasureVoice(encoder, sample, peer.Format.Value), true);
         };
         pc.OnAudioFormatsNegotiated += formats =>
         {
@@ -92,7 +92,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
                 audio.GotAudioRtp(remote, packet.Header.SyncSource, packet.Header.SequenceNumber,
                     packet.Header.Timestamp, packet.Header.PayloadType, packet.Header.MarkerBit == 1, packet.Payload);
                 if (peer.Format != null)
-                    UpdateSpeaking(remoteId, MeasureVoice(encoder, packet.Payload, peer.Format), false);
+                    UpdateSpeaking(remoteId, MeasureVoice(encoder, packet.Payload, peer.Format.Value), false);
             }
         };
         pc.onicecandidate += candidate =>
