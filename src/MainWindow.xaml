@@ -165,6 +165,8 @@
         </Grid>
         <Grid Visibility="Collapsed">
             <TextBox x:Name="UserNameBox" Text="Пользователь"/>
+            <TextBox x:Name="RoomIdBox"/>
+            <TextBox x:Name="FriendCodeInput"/>
             <TextBox x:Name="IpAddressBox" Text="127.0.0.1"/>
             <TextBox x:Name="RelayAddressBox" Text="wss://kiri-voice-relay-r6gl.onrender.com"/>
             <PasswordBox x:Name="RelayTokenBox"/>
