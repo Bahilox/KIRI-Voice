@@ -1,4 +1,9 @@
 using System.IO;
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -18,6 +23,87 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Loaded += async (_, _) => await CheckForUpdatesAsync();
+    }
+
+
+    private async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            using var http = new HttpClient();
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("KIRI-Voice-Updater");
+            var json = await http.GetStringAsync("https://api.github.com/repos/Bahilox/KIRI-Voice/releases/latest");
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var remoteVersionText = (root.GetProperty("tag_name").GetString() ?? "").TrimStart('v', 'V');
+            if (!Version.TryParse(remoteVersionText, out var remoteVersion)) return;
+
+            var currentVersion = typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0);
+            if (remoteVersion <= currentVersion) return;
+
+            var asset = root.GetProperty("assets").EnumerateArray()
+                .FirstOrDefault(a => a.GetProperty("name").GetString() == "KIRI-Voice-win-x64.zip");
+            if (asset.ValueKind == JsonValueKind.Undefined) return;
+
+            var downloadUrl = asset.GetProperty("browser_download_url").GetString();
+            var digest = asset.TryGetProperty("digest", out var digestElement) ? digestElement.GetString() : null;
+            if (string.IsNullOrWhiteSpace(downloadUrl) || string.IsNullOrWhiteSpace(digest) ||
+                !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("У релиза отсутствует контрольная сумма SHA-256.");
+
+            var answer = MessageBox.Show(
+                $"Доступно обновление KIRI Voice {remoteVersionText}.\nУстановленная версия: {currentVersion}.\n\nОбновить сейчас?",
+                "Обновление KIRI Voice", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (answer != MessageBoxResult.Yes) return;
+
+            StatusText.Text = "Скачиваю обновление...";
+            var tempRoot = Path.Combine(Path.GetTempPath(), "KIRI-Voice-Update");
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+            Directory.CreateDirectory(tempRoot);
+
+            var zipPath = Path.Combine(tempRoot, "update.zip");
+            var bytes = await http.GetByteArrayAsync(downloadUrl);
+            await File.WriteAllBytesAsync(zipPath, bytes);
+
+            var actualHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(actualHash),
+                Encoding.ASCII.GetBytes(digest["sha256:".Length..].ToLowerInvariant())))
+                throw new InvalidDataException("Контрольная сумма обновления не совпала. Установка отменена.");
+
+            var extractPath = Path.Combine(tempRoot, "files");
+            ZipFile.ExtractToDirectory(zipPath, extractPath);
+
+            var appDirectory = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+            var updaterPath = Path.Combine(tempRoot, "install-update.cmd");
+            var exePath = Environment.ProcessPath ?? Path.Combine(appDirectory, "KiriVoice.exe");
+            var script = $"""
+@echo off
+setlocal
+:waitloop
+tasklist /FI "PID eq {Environment.ProcessId}" 2>NUL | find "{Environment.ProcessId}" >NUL
+if not errorlevel 1 (
+  timeout /t 1 /nobreak >NUL
+  goto waitloop
+)
+robocopy "{extractPath}" "{appDirectory}" /E /R:3 /W:1
+if errorlevel 8 exit /b 1
+start "" "{exePath}"
+rmdir /S /Q "{tempRoot}"
+""";
+            await File.WriteAllTextAsync(updaterPath, script, Encoding.Default);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = updaterPath, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden
+            });
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Не удалось проверить или установить обновление.\n{ex.Message}",
+                "Обновление KIRI Voice", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private async void ListenButton_Click(object sender, RoutedEventArgs e)
