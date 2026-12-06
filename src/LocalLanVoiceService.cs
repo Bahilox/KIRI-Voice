@@ -27,7 +27,7 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
     private readonly Task? _receiveTask;
     private bool _disposed;
 
-    private LocalLanVoiceService(TcpListener? listener, TcpClient? upstream)
+    private LocalLanVoiceService(TcpListener? listener, TcpClient? upstream, int audioInputDeviceIndex)
     {
         _listener = listener;
         _upstream = upstream;
@@ -40,7 +40,7 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
         _output = new WaveOut { BufferMilliseconds = 40, NumberOfBuffers = 3 };
         _output.Init(_playback);
         _output.Play();
-        _input = new WaveIn { WaveFormat = format, BufferMilliseconds = 20, NumberOfBuffers = 3 };
+        _input = new WaveIn { DeviceNumber = audioInputDeviceIndex, WaveFormat = format, BufferMilliseconds = 20, NumberOfBuffers = 3 };
         _input.DataAvailable += OnAudioCaptured;
 
         if (_listener != null)
@@ -49,18 +49,18 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
             _receiveTask = ReceiveLoopAsync(_upstream, _cts.Token);
     }
 
-    public static Task<LocalLanVoiceService> StartHostAsync(int port)
+    public static Task<LocalLanVoiceService> StartHostAsync(int port, int audioInputDeviceIndex = -1)
     {
         var listener = new TcpListener(IPAddress.Any, port);
         listener.Start();
-        return Task.FromResult(new LocalLanVoiceService(listener, null));
+        return Task.FromResult(new LocalLanVoiceService(listener, null, audioInputDeviceIndex));
     }
 
-    public static async Task<LocalLanVoiceService> JoinAsync(string host, int port)
+    public static async Task<LocalLanVoiceService> JoinAsync(string host, int port, int audioInputDeviceIndex = -1)
     {
         var client = new TcpClient();
         await client.ConnectAsync(host, port);
-        return new LocalLanVoiceService(null, client);
+        return new LocalLanVoiceService(null, client, audioInputDeviceIndex);
     }
 
     public void StartMicrophone() => _input.StartRecording();
