@@ -183,7 +183,7 @@
                     <TextBlock Text="Устройство ввода" Style="{StaticResource PopupLabel}" Margin="0,0,0,5"/>
                     <ComboBox x:Name="InputDeviceCombo" Style="{StaticResource PopupCombo}" SelectionChanged="AudioDeviceCombo_SelectionChanged"/>
                     <TextBlock Text="Профиль ввода" Style="{StaticResource PopupLabel}"/>
-                    <ComboBox x:Name="InputProfileCombo" Style="{StaticResource PopupCombo}">
+                    <ComboBox x:Name="InputProfileCombo" Style="{StaticResource PopupCombo}" SelectionChanged="InputProfileCombo_SelectionChanged">
                         <ComboBoxItem Content="Стандартный" IsSelected="True"/>
                         <ComboBoxItem Content="Чёткая речь"/>
                         <ComboBoxItem Content="Шумное помещение"/>
@@ -191,12 +191,12 @@
                     <TextBlock Text="Устройство вывода" Style="{StaticResource PopupLabel}"/>
                     <ComboBox x:Name="OutputDeviceCombo" Style="{StaticResource PopupCombo}" SelectionChanged="AudioDeviceCombo_SelectionChanged"/>
                     <TextBlock Text="Громкость микрофона" Style="{StaticResource PopupLabel}"/>
-                    <Slider x:Name="MicVolumeSlider" Minimum="0" Maximum="200" Value="100" TickFrequency="10"/>
+                    <Slider x:Name="MicVolumeSlider" Minimum="0" Maximum="200" Value="100" TickFrequency="10" ValueChanged="AudioSlider_ValueChanged"/>
                     <TextBlock Text="Входная чувствительность" Style="{StaticResource PopupLabel}"/>
-                    <Slider x:Name="MicSensitivitySlider" Minimum="0" Maximum="100" Value="45" TickFrequency="5"/>
+                    <Slider x:Name="MicSensitivitySlider" Minimum="0" Maximum="100" Value="45" TickFrequency="5" ValueChanged="AudioSlider_ValueChanged"/>
                     <TextBlock Text="Громкость звука" Style="{StaticResource PopupLabel}"/>
-                    <Slider x:Name="OutputVolumeSlider" Minimum="0" Maximum="200" Value="100" TickFrequency="10"/>
-                    <CheckBox x:Name="DeafenCheckBox" Content="Откл. звук" Foreground="#D6D7DB" Margin="0,12,0,4"/>
+                    <Slider x:Name="OutputVolumeSlider" Minimum="0" Maximum="200" Value="100" TickFrequency="10" ValueChanged="AudioSlider_ValueChanged"/>
+                    <CheckBox x:Name="DeafenCheckBox" Content="Откл. звук" Foreground="#D6D7DB" Margin="0,12,0,4" Checked="DeafenCheckBox_Changed" Unchecked="DeafenCheckBox_Changed"/>
                     <Button Content="⚙  Настройки голоса" HorizontalAlignment="Left" Background="Transparent" Foreground="#D6D7DB"
                             BorderThickness="0" Padding="0,8" Click="ProfileSettingsButton_Click"/>
                 </StackPanel>
