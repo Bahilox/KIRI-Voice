@@ -770,7 +770,7 @@ rmdir /S /Q "{tempRoot}"
         };
         panel.Children.Add(note);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var apply = new Button { Content = "Применить", Padding = new Thickness(16, 8), Background = new SolidColorBrush(Color.FromRgb(88, 101, 242)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        var apply = new Button { Content = "Применить", Padding = new Thickness(16, 8, 16, 8), Background = new SolidColorBrush(Color.FromRgb(88, 101, 242)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
         apply.IsEnabled = _currentRoomHostId == _friendCode;
         if (!apply.IsEnabled) apply.ToolTip = "Изменять режим и передавать роль может только текущий координатор комнаты.";
         apply.Click += async (_, _) =>
@@ -781,7 +781,7 @@ rmdir /S /Q "{tempRoot}"
                 await SendRoomTextAsync("HOST_SET|" + id);
             dialog.Close();
         };
-        var cancel = new Button { Content = "Закрыть", Padding = new Thickness(16, 8), Margin = new Thickness(8, 0, 0, 0) };
+        var cancel = new Button { Content = "Закрыть", Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(8, 0, 0, 0) };
         cancel.Click += (_, _) => dialog.Close();
         buttons.Children.Add(apply);
         buttons.Children.Add(cancel);
