@@ -17,6 +17,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         public required AudioEncoder Encoder { get; init; }
         public AudioFormat? Format { get; set; }
         public int RemoteVolumePercent { get; set; } = 100;
+        public RTCDataChannel? ScreenChannel { get; set; }
         public readonly ConcurrentQueue<RTCIceCandidateInit> PendingCandidates = new();
         public bool RemoteDescriptionSet;
     }
@@ -37,6 +38,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
 
     public event Action<string>? StatusChanged;
     public event Action<string, bool>? SpeakingChanged;
+    public event Action<string, byte[]>? ScreenFrameReceived;
     private readonly int _inputDeviceIndex;
     private readonly Dictionary<string, bool> _speakingStates = new();
     private readonly Dictionary<string, int> _remoteVoiceFrames = new();
@@ -70,6 +72,18 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         var encoder = new AudioEncoder(includeOpus: false);
         var audio = new WindowsAudioEndPoint(encoder, audioInDeviceIndex: _inputDeviceIndex);
         var peer = new Peer { Connection = pc, Audio = audio, Encoder = encoder };
+        var screenChannelTask = pc.createDataChannel("kiri-screen", new RTCDataChannelInit
+        {
+            ordered = false,
+            maxRetransmits = 0
+        });
+        peer.ScreenChannel = screenChannelTask.GetAwaiter().GetResult();
+        peer.ScreenChannel.onmessage += (_, _, data) => ScreenFrameReceived?.Invoke(remoteId, data);
+        pc.ondatachannel += channel =>
+        {
+            if (string.Equals(channel.label, "kiri-screen", StringComparison.Ordinal))
+                channel.onmessage += (_, _, data) => ScreenFrameReceived?.Invoke(remoteId, data);
+        };
         pc.addTrack(new MediaStreamTrack(audio.GetAudioSourceFormats(), MediaStreamStatusEnum.SendRecv));
         audio.OnAudioSourceEncodedSample += (duration, sample) =>
         {
@@ -212,6 +226,20 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         {
             _speakingStates[participantId] = nextRemote;
             SpeakingChanged?.Invoke(participantId, nextRemote);
+        }
+    }
+
+    public void SendScreenFrame(byte[] jpegFrame)
+    {
+        if (jpegFrame == null || jpegFrame.Length == 0 || jpegFrame.Length > 60 * 1024) return;
+        foreach (var peer in _peers.Values)
+        {
+            try
+            {
+                if (peer.ScreenChannel?.IsOpened == true)
+                    peer.ScreenChannel.send(jpegFrame);
+            }
+            catch { }
         }
     }
 
