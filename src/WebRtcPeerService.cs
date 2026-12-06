@@ -31,11 +31,21 @@ public sealed class WebRtcPeerService : IAsyncDisposable
     private bool _disposed;
 
     public event Action<string>? StatusChanged;
+    public event Action<string, bool>? SpeakingChanged;
+    private readonly AudioEncoder _audioEncoder;
+    private readonly int _inputDeviceIndex;
+    private readonly Dictionary<string, bool> _speakingStates = new();
+    private AudioFormat? _negotiatedFormat;
+    private bool _localSpeaking;
+    private int _localVoiceFrames;
+    private int _localSilenceFrames;
 
-    public WebRtcPeerService(string localId, Func<string, string, Task> sendSignal)
+    public WebRtcPeerService(string localId, Func<string, string, Task> sendSignal, int inputDeviceIndex = 0)
     {
         _localId = localId;
         _sendSignal = sendSignal;
+        _inputDeviceIndex = inputDeviceIndex;
+        _audioEncoder = new AudioEncoder(includeOpus: false);
     }
 
     public async Task CreateOfferAsync(string remoteId)
@@ -52,14 +62,20 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         if (_peers.TryGetValue(remoteId, out var existing)) return existing;
 
         var pc = new RTCPeerConnection(_configuration);
-        var audio = new WindowsAudioEndPoint(new AudioEncoder(includeOpus: false));
+        var audio = new WindowsAudioEndPoint(_audioEncoder, audioInDeviceIndex: _inputDeviceIndex);
         var peer = new Peer { Connection = pc, Audio = audio };
         pc.addTrack(new MediaStreamTrack(audio.GetAudioSourceFormats(), MediaStreamStatusEnum.SendRecv));
-        audio.OnAudioSourceEncodedSample += pc.SendAudio;
+        audio.OnAudioSourceEncodedSample += (duration, sample) =>
+        {
+            pc.SendAudio(duration, sample);
+            if (_negotiatedFormat != null)
+                UpdateSpeaking(_localId, MeasureVoice(sample, _negotiatedFormat), true);
+        };
         pc.OnAudioFormatsNegotiated += formats =>
         {
             if (formats.Count > 0)
             {
+                _negotiatedFormat = formats[0];
                 audio.SetAudioSourceFormat(formats[0]);
                 audio.SetAudioSinkFormat(formats[0]);
             }
@@ -67,8 +83,12 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         pc.OnRtpPacketReceived += (remote, media, packet) =>
         {
             if (media == SDPMediaTypesEnum.audio)
+            {
                 audio.GotAudioRtp(remote, packet.Header.SyncSource, packet.Header.SequenceNumber,
                     packet.Header.Timestamp, packet.Header.PayloadType, packet.Header.MarkerBit == 1, packet.Payload);
+                if (_negotiatedFormat != null)
+                    UpdateSpeaking(remoteId, MeasureVoice(packet.Payload, _negotiatedFormat), false);
+            }
         };
         pc.onicecandidate += candidate =>
         {
@@ -95,6 +115,12 @@ public sealed class WebRtcPeerService : IAsyncDisposable
 
     public async Task HandleSignalAsync(string remoteId, string json)
     {
+        if (json.StartsWith("VAD|", StringComparison.Ordinal))
+        {
+            SpeakingChanged?.Invoke(remoteId, json.EndsWith("|1", StringComparison.Ordinal));
+            return;
+        }
+
         if (RTCSessionDescriptionInit.TryParse(json, out var description))
         {
             var peer = CreatePeer(remoteId);
@@ -124,6 +150,44 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         }
     }
 
+
+
+    private bool MeasureVoice(byte[] encoded, AudioFormat format)
+    {
+        try
+        {
+            var pcm = _audioEncoder.DecodeAudio(encoded, format);
+            if (pcm.Length == 0) return false;
+            double sum = 0;
+            foreach (var sample in pcm)
+                sum += (double)sample * sample;
+            return Math.Sqrt(sum / pcm.Length) > 420;
+        }
+        catch { return false; }
+    }
+
+    private void UpdateSpeaking(string participantId, bool voiceDetected, bool isLocal)
+    {
+        if (isLocal)
+        {
+            if (voiceDetected) { _localVoiceFrames++; _localSilenceFrames = 0; }
+            else { _localSilenceFrames++; _localVoiceFrames = 0; }
+            var next = _localSpeaking ? _localSilenceFrames < 8 : _localVoiceFrames >= 2;
+            if (next != _localSpeaking)
+            {
+                _localSpeaking = next;
+                SpeakingChanged?.Invoke(_localId, next);
+            }
+            return;
+        }
+
+        var current = _speakingStates.TryGetValue(participantId, out var state) && state;
+        if (current != voiceDetected)
+        {
+            _speakingStates[participantId] = voiceDetected;
+            SpeakingChanged?.Invoke(participantId, voiceDetected);
+        }
+    }
 
     public async Task StartMicrophoneAsync()
     {
