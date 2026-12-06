@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private WebRtcPeerService? _webrtc;
     private readonly SemaphoreSlim _relaySendLock = new(1, 1);
     private bool _microphoneEnabled;
+    private bool _isDeafened;
     private int _selectedInputDeviceIndex = -1;
     private int _selectedOutputDeviceIndex = -1;
     private bool _loadingAudioDevices;
@@ -80,6 +81,7 @@ public partial class MainWindow : Window
         _participantAvatarBytes[_friendCode] = _myAvatarBytes ?? Array.Empty<byte>();
         ProfileNameText.ToolTip = $"ID друга: {_friendCode}";
         UpdateMicrophoneAppearance();
+        SetVoiceUiVisibility(false);
         RefreshFriends();
         Loaded += async (_, _) =>
         {
@@ -279,6 +281,7 @@ rmdir /S /Q "{tempRoot}"
         try
         {
             _localVoiceChat = await LocalLanVoiceService.StartHostAsync(Port, _selectedInputDeviceIndex);
+            SetVoiceUiVisibility(true);
             NetworkStatusText.Text = "● Локальный сервер запущен";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
             CallStatusText.Text = $"Ожидание участников на порту {Port}";
@@ -309,6 +312,7 @@ rmdir /S /Q "{tempRoot}"
                 PeerNameText.Text = peerName;
                 PeerDetailsText.Text = $"Подключён: {client.Client.RemoteEndPoint}";
                 CallStatusText.Text = "Соединение установлено";
+                SetVoiceUiVisibility(true);
                 StatusText.Text = $"Пользователь {peerName} подключился!";
                 NetworkStatusText.Text = "в—Џ  Пользователь подключён";
             });
@@ -331,6 +335,7 @@ rmdir /S /Q "{tempRoot}"
                     PeerNameText.Text = "Пока никто не подключён";
                     PeerDetailsText.Text = "Здесь появится информация о подключении.";
                     CallStatusText.Text = "Ожидание соединения";
+                    SetVoiceUiVisibility(false);
                     NetworkStatusText.Text = _listener == null ? "в—Џ  Не подключён" : "в—Џ  Ожидает подключения";
                 });
             }
@@ -355,6 +360,7 @@ rmdir /S /Q "{tempRoot}"
         {
             StatusText.Text = $"Подключаюсь к локальному серверу {ip}:{Port}...";
             _localVoiceChat = await LocalLanVoiceService.JoinAsync(ip, Port, _selectedInputDeviceIndex);
+            SetVoiceUiVisibility(true);
             NetworkStatusText.Text = "● Подключено к локальному серверу";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
             PeerNameText.Text = "Локальный голосовой звонок";
@@ -385,6 +391,7 @@ rmdir /S /Q "{tempRoot}"
                     PeerNameText.Text = "Пока никто не подключён";
                     PeerDetailsText.Text = "Соединение закрыто.";
                     CallStatusText.Text = "Ожидание соединения";
+                    SetVoiceUiVisibility(false);
                     StatusText.Text = "Собеседник отключился.";
                 });
             }
@@ -458,6 +465,7 @@ rmdir /S /Q "{tempRoot}"
                 NetworkStatusText.Text = "● В сети";
                 NetworkStatusText.Foreground = Brushes.LightGreen;
                 ProfileStatusText.Text = "В голосовой комнате";
+                SetVoiceUiVisibility(true);
                 ConnectedServerPanel.Visibility = Visibility.Visible;
                 DisconnectCallButton.Visibility = Visibility.Visible;
                 MainTabs.SelectedIndex = 1;
@@ -481,6 +489,7 @@ rmdir /S /Q "{tempRoot}"
             if (_relaySocket != null) { _relaySocket.Dispose(); _relaySocket = null; }
             Dispatcher.Invoke(() =>
             {
+                SetVoiceUiVisibility(false);
                 NetworkStatusText.Text = "● Не подключён";
                 NetworkStatusText.Foreground = Brushes.Orange;
                 StatusText.Text = $"Не удалось подключиться к комнате: {ex.Message}";
@@ -683,6 +692,7 @@ rmdir /S /Q "{tempRoot}"
                     NetworkStatusText.Foreground = _presenceSocket?.State == WebSocketState.Open ? Brushes.LightGreen : Brushes.Orange;
                     ProfileStatusText.Text = _presenceSocket?.State == WebSocketState.Open ? "Готов принимать звонки" : "Не в сети";
                     CallStatusText.Text = "Соединение с сервером закрыто";
+                    SetVoiceUiVisibility(false);
                     DisconnectCallButton.Visibility = Visibility.Collapsed;
                     ConnectedServerPanel.Visibility = Visibility.Collapsed;
                     _roomParticipants.Clear();
@@ -792,6 +802,8 @@ rmdir /S /Q "{tempRoot}"
         _hostPingTimer = null;
         _currentRoomHostId = "";
         _microphoneEnabled = false;
+        _isDeafened = false;
+        SetVoiceUiVisibility(false);
         UpdateMicrophoneAppearance();
         DisconnectCallButton.Visibility = Visibility.Collapsed;
         MicSettingsPopup.IsOpen = false;
@@ -839,6 +851,7 @@ rmdir /S /Q "{tempRoot}"
 
     private async void MicrophoneButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isDeafened) { StatusText.Text = "Сначала включи звук кнопкой наушников."; return; }
         if (_localVoiceChat == null && _webrtc == null && (_relaySocket?.State != WebSocketState.Open || _voiceChat == null))
         {
             StatusText.Text = "Сначала подключись к звонку.";
@@ -1210,11 +1223,73 @@ rmdir /S /Q "{tempRoot}"
     private void UpdateMicrophoneAppearance()
     {
         var brush = _microphoneEnabled
-            ? new SolidColorBrush(Color.FromRgb(105, 110, 122))
+            ? new SolidColorBrush(Color.FromRgb(55, 145, 95))
             : new SolidColorBrush(Color.FromRgb(190, 55, 65));
         ProfileMicButton.Background = brush;
         MicrophoneButton.Background = brush;
-        if (RoomMicButton != null) RoomMicButton.Background = brush;
+        if (RoomMicButton != null)
+        {
+            RoomMicButton.Background = brush;
+            RoomMicButton.IsEnabled = !_isDeafened;
+        }
+        ProfileMicButton.IsEnabled = !_isDeafened;
+    }
+
+    private void SetVoiceUiVisibility(bool visible)
+    {
+        var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        VoiceChatPanel.Visibility = visibility;
+        ProfileMicButton.Visibility = visibility;
+        ProfileDeafenButton.Visibility = visibility;
+        if (!visible)
+            _isDeafened = false;
+        UpdateMicrophoneAppearance();
+        UpdateDeafenAppearance();
+    }
+
+    private void UpdateDeafenAppearance()
+    {
+        if (ProfileDeafenButton == null) return;
+        ProfileDeafenButton.Background = _isDeafened
+            ? new SolidColorBrush(Color.FromRgb(190, 55, 65))
+            : new SolidColorBrush(Color.FromRgb(55, 58, 68));
+        ProfileDeafenButton.Content = "🎧";
+        ProfileDeafenButton.ToolTip = _isDeafened
+            ? "Включить звук (микрофон останется выключенным)"
+            : "Отключить звук и микрофон";
+    }
+
+    private async void DeafenButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_relaySocket?.State != WebSocketState.Open && _localVoiceChat == null && _voiceChat == null)
+            return;
+
+        var shouldDeafen = !_isDeafened;
+        try
+        {
+            if (shouldDeafen && _microphoneEnabled)
+            {
+                if (_localVoiceChat != null) _localVoiceChat.StopMicrophone();
+                else if (_webrtc != null) await _webrtc.StopMicrophoneAsync();
+                else if (_voiceChat != null) _voiceChat.StopMicrophone();
+                _microphoneEnabled = false;
+                MicrophoneButton.Content = "Микрофон: выкл.";
+            }
+
+            _isDeafened = shouldDeafen;
+            _webrtc?.SetDeafened(_isDeafened);
+            _localVoiceChat?.SetDeafened(_isDeafened);
+            _voiceChat?.SetDeafened(_isDeafened);
+            UpdateMicrophoneAppearance();
+            UpdateDeafenAppearance();
+            StatusText.Text = _isDeafened
+                ? "Звук и микрофон отключены. Повторное нажатие включит звук, но микрофон останется выключенным."
+                : "Звук включён. Микрофон по-прежнему выключен.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Не удалось изменить состояние звука: " + ex.Message;
+        }
     }
 
 
@@ -1257,15 +1332,6 @@ rmdir /S /Q "{tempRoot}"
             "Шумное помещение" => 650,
             _ => 420
         };
-    }
-
-    private void DeafenCheckBox_Changed(object sender, RoutedEventArgs e)
-    {
-        _webrtc?.SetDeafened(DeafenCheckBox.IsChecked == true);
-        if (DeafenCheckBox.IsChecked == true)
-            StatusText.Text = "Входящий звук отключён только у тебя.";
-        else
-            StatusText.Text = "Входящий звук включён.";
     }
 
     private void ShowScreenFrame(string participantId, byte[] frame)
