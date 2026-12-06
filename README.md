@@ -1,30 +1,25 @@
-# KIRI Voice — Updates
+# KIRI Voice
 
-Публичный репозиторий для распространения официальных обновлений KIRI Voice.
+KIRI Voice is a Windows voice-chat client and a relay server, developed in one repository.
 
-## Назначение
+## Components
+- `src/`: Windows WPF client.
+- `Server/`: ASP.NET Core WebSocket relay.
+- `render.yaml`: Render Blueprint for a free public relay deployment.
+- `.github/workflows/release.yml`: Windows build and GitHub Release automation.
 
-- Хранить манифест последней стабильной версии.
-- Публиковать ZIP-архивы приложения через GitHub Releases.
-- Давать клиенту KIRI Voice возможность проверять наличие новой версии и скачивать её.
+## Public relay deployment
+1. Sign in to Render and connect the GitHub account.
+2. Create a new Blueprint from this repository.
+3. Render reads `render.yaml`, builds `Server/Dockerfile`, and deploys the relay.
+4. Copy the service HTTPS URL and use `wss://<service-host>/ws/<room>/<user>` in the KIRI Voice client.
 
-## Текущий статус
+The free Render service may sleep after 15 minutes without inbound traffic. It wakes when a new HTTP request or WebSocket connection arrives. It is suitable for testing, not guaranteed 24/7 production use.
 
-**Автоматические обновления пока не активированы.** Сначала необходимо завершить проверку сетевого подключения KIRI Voice на двух компьютерах. Не публикуйте тестовые или непроверенные сборки как стабильные релизы.
+## Releases and updates
+Pushes to `main` build a Windows x64 self-contained ZIP and publish a GitHub Release. The app must have an update-check/install feature implemented before updates can be installed automatically from inside the client. Until then, download the latest ZIP from Releases and replace the old application folder after closing KIRI Voice.
 
-## План публикации релиза
-
-1. Собрать переносимую сборку Windows x64.
-2. Проверить запуск и подключение на двух компьютерах.
-3. Создать GitHub Release с тегом версии, например `v0.3.0`.
-4. Прикрепить ZIP-архив приложения.
-5. Рассчитать SHA-256 архива.
-6. Обновить `latest.json` фактической версией, URL релиза и SHA-256.
-
-## Безопасность
-
-Клиент должен проверять SHA-256 загруженного архива до установки. Для защиты от подмены обновлений дополнительно планируется проверка цифровой подписи манифеста/релиза. Один лишь публичный URL не является проверкой подлинности.
-
-## Файлы
-
-- `latest.json` — манифест обновлений. Пока обновления отключены.
+## Current limitations
+- Relay forwards room messages; it is not yet a full call/signalling system.
+- Voice capture/playback and invitations are not implemented.
+- Do not use for sensitive/private conversations until authentication, room access control, and abuse protection are added.
