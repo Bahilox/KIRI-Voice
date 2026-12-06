@@ -49,7 +49,7 @@ public partial class MainWindow : Window
         _friends.AddRange(LoadFriends());
         ProfileNameText.Text = _profileName;
         UserNameBox.Text = _profileName;
-        ProfileNameText.ToolTip = $"Нажми, чтобы скопировать ID: {_friendCode}";
+        ProfileNameText.ToolTip = $"ID друга: {_friendCode}";
         UpdateMicrophoneAppearance();
         RefreshFriends();
         Loaded += async (_, _) =>
@@ -228,7 +228,6 @@ rmdir /S /Q "{tempRoot}"
                 WindowStyle = ProcessWindowStyle.Hidden
             });
             Application.Current.Shutdown();
-        }
         }
         catch (Exception ex)
         {
