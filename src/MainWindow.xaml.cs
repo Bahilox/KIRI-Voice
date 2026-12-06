@@ -29,7 +29,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        RelayTokenBox.Password = DeviceCredentialStore.Load() ?? string.Empty;
         Loaded += async (_, _) => await CheckForUpdatesAsync();
     }
 
@@ -319,14 +318,16 @@ rmdir /S /Q "{tempRoot}"
         }
 
         var name = UserNameBox.Text.Trim();
-        var room = RoomIdBox.Text.Trim();
+        var roomPhrase = RoomIdBox.Text.Normalize(NormalizationForm.FormKC).Trim().ToUpperInvariant();
         var address = RelayAddressBox.Text.Trim().TrimEnd('/');
-        var relayToken = RelayTokenBox.Password;
-        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(room) || string.IsNullOrWhiteSpace(relayToken))
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(roomPhrase))
         {
-            StatusText.Text = "Укажи имя, комнату и ключ сервера.";
+            StatusText.Text = "Укажи имя и кодовую фразу комнаты.";
             return;
         }
+
+        // The phrase is never sent in plain text. Both clients derive the same room ID.
+        var room = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(roomPhrase))).ToLowerInvariant();
 
         if (!Uri.TryCreate(address, UriKind.Absolute, out var serverUri) ||
             (serverUri.Scheme != "ws" && serverUri.Scheme != "wss"))
@@ -335,10 +336,9 @@ rmdir /S /Q "{tempRoot}"
             return;
         }
 
-        if (room.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_') ||
-            name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_'))
+        if (name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_'))
         {
-            StatusText.Text = "Для теста имя и комната должны содержать только латинские буквы, цифры, дефис или _.";
+            StatusText.Text = "Имя пользователя должно содержать латинские буквы, цифры, дефис или _.";
             return;
         }
 
@@ -349,21 +349,19 @@ rmdir /S /Q "{tempRoot}"
                 Path = $"/ws/{Uri.EscapeDataString(room)}/{Uri.EscapeDataString(name)}"
             };
             var socket = new ClientWebSocket();
-            socket.Options.SetRequestHeader("X-Kiri-Token", relayToken);
             _relaySocket = socket;
             StatusText.Text = $"Подключаюсь к серверу {serverUri.Host}...";
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
-            DeviceCredentialStore.Save(relayToken);
             _webrtc = new WebRtcPeerService(name, SendWebRtcSignalAsync);
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
 
             NetworkStatusText.Text = "в—Џ  Подключено к интернет-серверу";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
-            PeerNameText.Text = $"Комната: {room}";
+            PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
             PeerDetailsText.Text = $"Сервер: {serverUri.Host}";
             CallStatusText.Text = "WebSocket-соединение установлено";
-            StatusText.Text = "Подключено. Ожидаем второго участника комнаты.";
+            StatusText.Text = $"Кодовая фраза принята. Идентификатор комнаты: {room[..10]}… Ожидаем друзей.";
 
             _ = ReceiveRelayMessagesAsync(socket);
         }
