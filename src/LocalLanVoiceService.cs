@@ -28,6 +28,9 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
     private bool _disposed;
     private volatile bool _deafened;
 
+    public event Action<int>? PeerCountChanged;
+    public int ConnectedPeerCount => _upstream != null ? 1 : _peers.Count;
+
     private LocalLanVoiceService(TcpListener? listener, TcpClient? upstream, int audioInputDeviceIndex)
     {
         _listener = listener;
@@ -108,6 +111,7 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
                 client.NoDelay = true;
                 var peer = new Peer { Client = client, Stream = client.GetStream() };
                 _peers[client] = peer;
+                PeerCountChanged?.Invoke(_peers.Count);
                 _ = HandlePeerAsync(peer, token);
             }
         }
@@ -131,6 +135,7 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
         finally
         {
             _peers.TryRemove(peer.Client, out _);
+            PeerCountChanged?.Invoke(_peers.Count);
             peer.Client.Dispose();
             peer.SendLock.Dispose();
         }
@@ -148,6 +153,7 @@ public sealed class LocalLanVoiceService : IAsyncDisposable
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException) { }
+        finally { PeerCountChanged?.Invoke(0); }
     }
 
     private async Task BroadcastAsync(byte[] packet, TcpClient? excluded, CancellationToken token)
