@@ -1035,10 +1035,9 @@ rmdir /S /Q "{tempRoot}"
         var soundPanel = new StackPanel { Margin = new Thickness(16) };
         soundPanel.Children.Add(new TextBlock { Text = "УСТРОЙСТВО ВВОДА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 0, 8) });
         var devices = new ComboBox { Padding = new Thickness(8), MinWidth = 390 };
+        devices.Items.Add(new ComboBoxItem { Content = "Устройство по умолчанию Windows", Tag = -1 });
         for (var i = 0; i < WaveIn.DeviceCount; i++)
             devices.Items.Add(new ComboBoxItem { Content = WaveIn.GetCapabilities(i).ProductName, Tag = i });
-        if (devices.Items.Count == 0)
-            devices.Items.Add(new ComboBoxItem { Content = "Микрофоны не найдены", Tag = 0, IsEnabled = false });
         var selected = Enumerable.Range(0, devices.Items.Count)
             .FirstOrDefault(i => devices.Items[i] is ComboBoxItem item && item.Tag is int index && index == _selectedInputDeviceIndex);
         devices.SelectedIndex = selected;
