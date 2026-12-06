@@ -144,6 +144,18 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                     }
                     continue;
                 }
+                if (text.StartsWith("AVATAR|", StringComparison.Ordinal))
+                {
+                    var separator = text.IndexOf('|', 7);
+                    if (separator > 7 && text[7..separator] == userId &&
+                        text.Length <= 60 * 1024 &&
+                        Convert.TryFromBase64String(text[(separator + 1)..], new byte[text.Length], out var written) &&
+                        written is > 0 and <= 45 * 1024)
+                    {
+                        await BroadcastAsync(room, userId, payload, WebSocketMessageType.Text, context.RequestAborted);
+                    }
+                    continue;
+                }
                 if (text.StartsWith("CHAT|", StringComparison.Ordinal))
                 {
                     var chatText = text[5..];
