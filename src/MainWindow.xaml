@@ -53,6 +53,7 @@
                 <StackPanel Grid.Row="0" Margin="18,18,18,12">
                     <TextBlock Text="KIRI" FontSize="26" FontWeight="Bold"/>
                     <TextBlock Text="VOICE" FontSize="10" FontWeight="Bold" Foreground="#8D97FF" Margin="2,-2,0,18"/>
+                    <TextBlock x:Name="NetworkStatusText" Text="● Не подключён" Foreground="#F0C674" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,12"/>
                     <TextBlock Text="ТЕКУЩАЯ КОМНАТА" Foreground="#858B99" FontSize="10" FontWeight="Bold" Margin="0,0,0,8"/>
                     <Border x:Name="ConnectedServerPanel" Background="#292C34" CornerRadius="9" Padding="10" Visibility="Collapsed">
                         <StackPanel>
