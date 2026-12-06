@@ -66,7 +66,9 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         if (_peers.TryGetValue(remoteId, out var existing)) return existing;
 
         var pc = new RTCPeerConnection(_configuration);
-        var audio = new WindowsAudioEndPoint(_audioEncoder, audioInDeviceIndex: _inputDeviceIndex);
+        // Each peer owns its encoder and capture endpoint. Sharing one encoder across
+        // several simultaneous peers can race its format state and stop microphone frames.
+        var audio = new WindowsAudioEndPoint(new AudioEncoder(includeOpus: false), audioInDeviceIndex: _inputDeviceIndex);
         var peer = new Peer { Connection = pc, Audio = audio };
         pc.addTrack(new MediaStreamTrack(audio.GetAudioSourceFormats(), MediaStreamStatusEnum.SendRecv));
         audio.OnAudioSourceEncodedSample += (duration, sample) =>
