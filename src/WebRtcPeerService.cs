@@ -25,6 +25,10 @@ public sealed class WebRtcPeerService : IAsyncDisposable
     private readonly string _localId;
     private readonly Func<string, string, Task> _sendSignal;
     private volatile bool _microphoneEnabled;
+    private volatile bool _deafened;
+    public int InputGainPercent { get; set; } = 100;
+    public int OutputVolumePercent { get; set; } = 100;
+    public double VoiceActivityThreshold { get; set; } = 420;
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
     private readonly RTCConfiguration _configuration = new()
     {
@@ -89,9 +93,20 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         pc.addTrack(new MediaStreamTrack(audio.GetAudioSourceFormats(), MediaStreamStatusEnum.SendRecv));
         audio.OnAudioSourceEncodedSample += (duration, sample) =>
         {
-            pc.SendAudio(duration, sample);
+            var outgoing = sample;
             if (peer.Format != null)
-                UpdateSpeaking(_localId, MeasureVoice(encoder, sample, peer.Format.Value), true);
+            {
+                var pcm = encoder.DecodeAudio(sample, peer.Format.Value);
+                var gain = Math.Clamp(InputGainPercent, 0, 200) / 100.0;
+                if (Math.Abs(gain - 1.0) > 0.001)
+                {
+                    for (var i = 0; i < pcm.Length; i++)
+                        pcm[i] = (short)Math.Clamp((int)Math.Round(pcm[i] * gain), short.MinValue, short.MaxValue);
+                    outgoing = encoder.EncodeAudio(pcm, peer.Format.Value);
+                }
+                UpdateSpeaking(_localId, MeasureVoice(encoder, outgoing, peer.Format.Value), true);
+            }
+            pc.SendAudio(duration, outgoing);
         };
         pc.OnAudioFormatsNegotiated += formats =>
         {
@@ -109,14 +124,14 @@ public sealed class WebRtcPeerService : IAsyncDisposable
                 if (peer.Format != null)
                 {
                     var pcm = encoder.DecodeAudio(packet.Payload, peer.Format.Value);
-                    var gain = peer.RemoteVolumePercent / 100.0;
+                    var gain = (peer.RemoteVolumePercent / 100.0) * (OutputVolumePercent / 100.0);
                     var pcmBytes = new byte[pcm.Length * 2];
                     for (var i = 0; i < pcm.Length; i++)
                     {
                         var amplified = (short)Math.Clamp((int)Math.Round(pcm[i] * gain), short.MinValue, short.MaxValue);
                         BitConverter.TryWriteBytes(pcmBytes.AsSpan(i * 2, 2), amplified);
                     }
-                    audio.GotAudioSample(pcmBytes);
+                    if (!_deafened) audio.GotAudioSample(pcmBytes);
                     UpdateSpeaking(remoteId, MeasureVoice(encoder, packet.Payload, peer.Format.Value), false);
                 }
             }
@@ -194,7 +209,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             double sum = 0;
             foreach (var sample in pcm)
                 sum += (double)sample * sample;
-            return Math.Sqrt(sum / pcm.Length) > 420;
+            return Math.Sqrt(sum / pcm.Length) > VoiceActivityThreshold;
         }
         catch { return false; }
     }
@@ -244,6 +259,8 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             catch { }
         }
     }
+
+    public void SetDeafened(bool deafened) => _deafened = deafened;
 
     public void SetRemoteVolume(string participantId, int percent)
     {
