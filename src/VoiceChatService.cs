@@ -14,6 +14,7 @@ public sealed class VoiceChatService : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _senderTask;
     private bool _disposed;
+    private volatile bool _deafened;
 
     public VoiceChatService(ClientWebSocket socket)
     {
@@ -45,6 +46,13 @@ public sealed class VoiceChatService : IAsyncDisposable
         };
         _input.DataAvailable += OnAudioCaptured;
         _senderTask = SendAudioLoopAsync(_cts.Token);
+    }
+
+    public void SetDeafened(bool deafened)
+    {
+        _deafened = deafened;
+        if (deafened)
+            _playback.ClearBuffer();
     }
 
     public void StartMicrophone() => _input.StartRecording();
@@ -86,7 +94,7 @@ public sealed class VoiceChatService : IAsyncDisposable
 
     public void PlayReceivedAudio(byte[] audio)
     {
-        if (!_disposed && audio.Length > 0)
+        if (!_disposed && !_deafened && audio.Length > 0)
             _playback.AddSamples(audio, 0, audio.Length);
     }
 

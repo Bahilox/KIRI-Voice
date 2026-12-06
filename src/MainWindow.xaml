@@ -16,18 +16,63 @@
             <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="14,9"/>
             <Setter Property="FontSize" Value="13"/><Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="#3A3D47"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="#464A57"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ButtonBorder" Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="ControlButton" TargetType="Button">
             <Setter Property="Foreground" Value="#F5F5F6"/><Setter Property="Background" Value="#25262C"/>
             <Setter Property="BorderBrush" Value="#363840"/><Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Width" Value="48"/><Setter Property="Height" Value="44"/>
             <Setter Property="FontSize" Value="19"/><Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="17" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="#383B46"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="#484C59"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ButtonBorder" Property="Opacity" Value="0.4"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="SmallControlButton" TargetType="Button">
             <Setter Property="Foreground" Value="#E7E7E9"/><Setter Property="Background" Value="#25262C"/>
             <Setter Property="BorderBrush" Value="#363840"/><Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Width" Value="28"/><Setter Property="Height" Value="44"/>
             <Setter Property="FontSize" Value="14"/><Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="13">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="#383B46"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="#484C59"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ButtonBorder" Property="Opacity" Value="0.4"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style TargetType="TabControl"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/></Style>
         <Style TargetType="TabItem">
@@ -39,10 +84,33 @@
             <Setter Property="Foreground" Value="#D6D7DB"/><Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,12,0,5"/>
         </Style>
+        <Style x:Key="DarkComboBoxItem" TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#F5F5F6"/>
+            <Setter Property="Background" Value="#202127"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="ItemBorder" Background="{TemplateBinding Background}" CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#3A3D48"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#3B4270"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="#777B86"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="PopupCombo" TargetType="ComboBox">
             <Setter Property="Background" Value="#202127"/><Setter Property="Foreground" Value="#F5F5F6"/>
             <Setter Property="BorderBrush" Value="#484A53"/><Setter Property="Padding" Value="7,5"/>
             <Setter Property="MinWidth" Value="255"/>
+            <Setter Property="MaxDropDownHeight" Value="240"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource DarkComboBoxItem}"/>
         </Style>
     </Window.Resources>
     <Grid>
@@ -88,9 +156,9 @@
                             <TextBlock x:Name="ProfileStatusText" Text="Не в сети" FontSize="10" Foreground="#A1A6B3"/>
                         </StackPanel>
                         <Button x:Name="ProfileMicButton" Grid.Column="2" Content="🎙" Style="{StaticResource ControlButton}" Width="34" Height="34"
-                                ToolTip="Включить или выключить микрофон" Click="MicrophoneButton_Click"/>
-                        <Button Grid.Column="3" Content="🎧" Style="{StaticResource ControlButton}" Width="34" Height="34" Margin="4,0,0,0"
-                                ToolTip="Настройки звука" Click="OpenMicSettingsButton_Click"/>
+                                Visibility="Collapsed" ToolTip="Включить или выключить микрофон" Click="MicrophoneButton_Click"/>
+                        <Button x:Name="ProfileDeafenButton" Grid.Column="3" Content="🎧" Style="{StaticResource ControlButton}" Width="34" Height="34" Margin="4,0,0,0"
+                                Visibility="Collapsed" ToolTip="Отключить звук и микрофон" Click="DeafenButton_Click"/>
                         <Button Grid.Column="4" Content="⚙" Style="{StaticResource ControlButton}" Width="34" Height="34" Margin="4,0,0,0"
                                 ToolTip="Настройки профиля" Click="ProfileSettingsButton_Click"/>
                     </Grid>
@@ -98,7 +166,7 @@
             </Grid>
         </Border>
         <Grid Grid.Column="1" Margin="0">
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="270"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Border x:Name="UpdateBanner" Grid.Row="0" Background="#292D37" BorderBrush="#454B5B" BorderThickness="1"
                     CornerRadius="8" Padding="10,7" Margin="16,12,16,6" Visibility="Collapsed">
                 <Grid>
@@ -111,7 +179,7 @@
                     <Button Grid.Column="2" Content="×" Style="{StaticResource ControlButton}" Width="30" Height="30" Click="DismissUpdateButton_Click"/>
                 </Grid>
             </Border>
-            <Border Grid.Row="1" Background="#08090B" Padding="18,14">
+            <Border x:Name="VoiceChatPanel" Grid.Row="1" Height="270" VerticalAlignment="Top" Background="#08090B" Padding="18,14" Visibility="Collapsed">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid Grid.Row="0">
@@ -131,12 +199,11 @@
                             <Button x:Name="RoomMicButton" Content="🎙" Style="{StaticResource ControlButton}" Click="MicrophoneButton_Click" ToolTip="Микрофон"/>
                             <Button x:Name="MicSettingsButton" Content="⌃" Style="{StaticResource SmallControlButton}" Click="OpenMicSettingsButton_Click" ToolTip="Настройки микрофона" Margin="2,0,0,0"/>
                         </StackPanel>
-                        <Button x:Name="CameraButton" Content="▣" Style="{StaticResource ControlButton}" ToolTip="Камера (скоро)" IsEnabled="False" Margin="0,0,8,0"/>
                         <Button x:Name="ScreenShareButton" Content="▣↗" Style="{StaticResource ControlButton}" ToolTip="Демонстрация экрана" Click="ScreenShareButton_Click" Margin="0,0,8,0"/>
-                        <Button x:Name="ActivitiesButton" Content="✣" Style="{StaticResource ControlButton}" ToolTip="Дополнительные функции" IsEnabled="False" Margin="0,0,8,0"/>
-                        <Button x:Name="MoreVoiceButton" Content="•••" Style="{StaticResource ControlButton}" ToolTip="Дополнительные действия" IsEnabled="False" Margin="0,0,14,0"/>
-                        <Button x:Name="DisconnectCallButton" Content="☎" Background="#D72F40" Foreground="White" BorderThickness="0"
-                                Width="66" Height="44" FontSize="20" ToolTip="Завершить звонок" Visibility="Collapsed" Click="DisconnectButton_Click"/>
+                        <Button x:Name="HostSettingsButton" Content="♙" Style="{StaticResource ControlButton}" ToolTip="Управление сервером комнаты" Click="HostSettingsButton_Click" Margin="0,0,14,0"/>
+                        <Button x:Name="DisconnectCallButton" Content="☎" Style="{StaticResource ControlButton}" Background="#D72F40"
+                                BorderThickness="0" Width="66" Height="44" FontSize="20" ToolTip="Завершить звонок"
+                                Visibility="Collapsed" Click="DisconnectButton_Click"/>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -165,7 +232,7 @@
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock x:Name="StatusText" Text="Добавь друга или подключись по кодовому слову." Foreground="#A1A6B3" FontSize="10" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 4.6" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 4.7" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
         </Grid>
@@ -204,9 +271,6 @@
                     <Slider x:Name="MicSensitivitySlider" Minimum="0" Maximum="100" Value="45" TickFrequency="5" ValueChanged="AudioSlider_ValueChanged"/>
                     <TextBlock Text="Громкость звука" Style="{StaticResource PopupLabel}"/>
                     <Slider x:Name="OutputVolumeSlider" Minimum="0" Maximum="200" Value="100" TickFrequency="10" ValueChanged="AudioSlider_ValueChanged"/>
-                    <CheckBox x:Name="DeafenCheckBox" Content="Откл. звук" Foreground="#D6D7DB" Margin="0,12,0,4" Checked="DeafenCheckBox_Changed" Unchecked="DeafenCheckBox_Changed"/>
-                    <Button Content="⚙  Настройки голоса" HorizontalAlignment="Left" Background="Transparent" Foreground="#D6D7DB"
-                            BorderThickness="0" Padding="0,8" Click="ProfileSettingsButton_Click"/>
                 </StackPanel>
             </Border>
         </Popup>

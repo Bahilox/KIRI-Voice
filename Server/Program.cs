@@ -81,6 +81,7 @@ app.Map("/presence/{userId}", async (HttpContext context, string userId) =>
     return Results.Empty;
 });
 var rooms = new ConcurrentDictionary<string, ConcurrentDictionary<string, Peer>>();
+var roomHosts = new ConcurrentDictionary<string, RoomHostState>();
 
 app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, string userId) =>
 {
@@ -92,6 +93,7 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
     var room = rooms.GetOrAdd(roomId, _ => new ConcurrentDictionary<string, Peer>());
     var peer = new Peer(userId, socket);
+    var hostState = roomHosts.GetOrAdd(roomId, _ => new RoomHostState());
 
     if (room.Count >= MaxParticipantsPerRoom)
     {
@@ -104,8 +106,16 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
         return Results.Empty;
     }
 
-    var existingIds = room.Keys.Where(id => id != userId).ToArray();
+    if (string.IsNullOrEmpty(hostState.HostId)) hostState.HostId = userId;
+    var existingPeers = room.Values.Where(existing => existing.UserId != userId).ToArray();
+    var existingIds = existingPeers.Select(existing => existing.UserId).ToArray();
     await SendTextAsync(peer, $"PEERS|{string.Join(",", existingIds)}", context.RequestAborted);
+    await SendTextAsync(peer, $"HOST|{hostState.HostId}|{hostState.Mode}", context.RequestAborted);
+    foreach (var existing in existingPeers)
+    {
+        if (existing.AvatarBytes is { Length: > 0 } avatar)
+            await SendTextAsync(peer, $"AVATAR|{existing.UserId}|{Convert.ToBase64String(avatar)}", context.RequestAborted);
+    }
     await BroadcastAsync(room, userId, Encoding.UTF8.GetBytes($"JOIN|{userId}"), WebSocketMessageType.Text, context.RequestAborted);
     var buffer = new byte[16 * 1024];
 
@@ -132,6 +142,47 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
             if (result.MessageType == WebSocketMessageType.Text)
             {
                 var text = Encoding.UTF8.GetString(payload);
+                if (text.StartsWith("PING|", StringComparison.Ordinal))
+                {
+                    await SendTextAsync(peer, "PONG|" + text[5..], context.RequestAborted);
+                    continue;
+                }
+                if (text.StartsWith("HOST_METRIC|", StringComparison.Ordinal))
+                {
+                    if (double.TryParse(text[12..], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out var rtt) && rtt is >= 0 and <= 10000)
+                    {
+                        peer.RelayRttMs = rtt;
+                        if (hostState.Mode == "auto")
+                            await TryElectBestHostAsync(room, hostState, context.RequestAborted);
+                    }
+                    continue;
+                }
+                if (text.StartsWith("HOST_MODE|", StringComparison.Ordinal))
+                {
+                    if (hostState.HostId == userId)
+                    {
+                        var mode = text[10..];
+                        if (mode is "auto" or "manual")
+                        {
+                            hostState.Mode = mode;
+                            if (mode == "auto") await TryElectBestHostAsync(room, hostState, context.RequestAborted, true);
+                            else await BroadcastHostAsync(room, hostState, context.RequestAborted);
+                        }
+                    }
+                    continue;
+                }
+                if (text.StartsWith("HOST_SET|", StringComparison.Ordinal))
+                {
+                    var requested = text[9..];
+                    if (hostState.HostId == userId && room.ContainsKey(requested))
+                    {
+                        hostState.Mode = "manual";
+                        hostState.HostId = requested;
+                        await BroadcastHostAsync(room, hostState, context.RequestAborted);
+                    }
+                    continue;
+                }
                 if (text.StartsWith("SIGNAL|", StringComparison.Ordinal))
                 {
                     var separator = text.IndexOf('|', 7);
@@ -147,12 +198,22 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                 if (text.StartsWith("AVATAR|", StringComparison.Ordinal))
                 {
                     var separator = text.IndexOf('|', 7);
-                    if (separator > 7 && text[7..separator] == userId &&
-                        text.Length <= 60 * 1024 &&
-                        Convert.TryFromBase64String(text[(separator + 1)..], new byte[text.Length], out var written) &&
-                        written is > 0 and <= 45 * 1024)
+                    if (separator > 7 && text[7..separator] == userId && text.Length <= 60 * 1024)
                     {
-                        await BroadcastAsync(room, userId, payload, WebSocketMessageType.Text, context.RequestAborted);
+                        var encoded = text[(separator + 1)..];
+                        if (encoded.Length == 0)
+                        {
+                            peer.AvatarBytes = null;
+                            await BroadcastAsync(room, userId, payload, WebSocketMessageType.Text, context.RequestAborted);
+                            continue;
+                        }
+
+                        var decoded = new byte[45 * 1024];
+                        if (Convert.TryFromBase64String(encoded, decoded, out var written) && written is > 0 and <= 45 * 1024)
+                        {
+                            peer.AvatarBytes = decoded[..written];
+                            await BroadcastAsync(room, userId, payload, WebSocketMessageType.Text, context.RequestAborted);
+                        }
                     }
                     continue;
                 }
@@ -185,13 +246,37 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
     {
         room.TryRemove(userId, out _);
         await BroadcastAsync(room, userId, Encoding.UTF8.GetBytes($"LEAVE|{userId}"), WebSocketMessageType.Text, CancellationToken.None);
+        if (hostState.HostId == userId)
+        {
+            hostState.HostId = room.Values.OrderBy(p => p.RelayRttMs ?? double.MaxValue).FirstOrDefault()?.UserId ?? "";
+            await BroadcastHostAsync(room, hostState, CancellationToken.None);
+        }
         peer.Dispose();
-        if (room.IsEmpty) rooms.TryRemove(roomId, out _);
+        if (room.IsEmpty)
+        {
+            rooms.TryRemove(roomId, out _);
+            roomHosts.TryRemove(roomId, out _);
+        }
     }
     return Results.Empty;
 });
 
 app.Run();
+
+static async Task TryElectBestHostAsync(ConcurrentDictionary<string, Peer> room, RoomHostState state, CancellationToken token, bool force = false)
+{
+    var candidates = room.Values.Where(p => p.RelayRttMs.HasValue).OrderBy(p => p.RelayRttMs!.Value).ToArray();
+    if (candidates.Length == 0) return;
+    var best = candidates[0];
+    var current = room.Values.FirstOrDefault(p => p.UserId == state.HostId);
+    if (!force && current?.RelayRttMs is double currentRtt && best.RelayRttMs!.Value >= currentRtt * 0.80) return;
+    if (state.HostId == best.UserId) return;
+    state.HostId = best.UserId;
+    await BroadcastHostAsync(room, state, token);
+}
+
+static Task BroadcastHostAsync(ConcurrentDictionary<string, Peer> room, RoomHostState state, CancellationToken token) =>
+    BroadcastAsync(room, "", Encoding.UTF8.GetBytes($"HOST|{state.HostId}|{state.Mode}"), WebSocketMessageType.Text, token);
 
 static Task SendTextAsync(Peer peer, string text, CancellationToken token) =>
     peer.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, token);
@@ -218,11 +303,15 @@ static async Task BroadcastAsync(
     await Task.WhenAll(sends);
 }
 
+sealed class RoomHostState { public string HostId { get; set; } = ""; public string Mode { get; set; } = "auto"; }
+
 sealed class Peer(string userId, WebSocket socket) : IDisposable
 {
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     public string UserId { get; } = userId;
     public WebSocket Socket { get; } = socket;
+    public byte[]? AvatarBytes { get; set; }
+    public double? RelayRttMs { get; set; }
 
     public async Task SendAsync(byte[] payload, WebSocketMessageType type, CancellationToken token)
     {

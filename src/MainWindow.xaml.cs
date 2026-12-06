@@ -39,11 +39,17 @@ public partial class MainWindow : Window
     private WebRtcPeerService? _webrtc;
     private readonly SemaphoreSlim _relaySendLock = new(1, 1);
     private bool _microphoneEnabled;
+    private bool _isDeafened;
     private int _selectedInputDeviceIndex = -1;
     private int _selectedOutputDeviceIndex = -1;
     private bool _loadingAudioDevices;
     private DispatcherTimer? _screenShareTimer;
     private ScreenShareSource? _screenShareSource;
+    private bool _systemAudioShareEnabled;
+    private DispatcherTimer? _hostPingTimer;
+    private string _currentRoomHostId = "";
+    private string _roomHostMode = "auto";
+    private long _lastHostPingTicks;
     private Window? _screenViewerWindow;
     private Image? _screenViewerImage;
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
@@ -75,6 +81,7 @@ public partial class MainWindow : Window
         _participantAvatarBytes[_friendCode] = _myAvatarBytes ?? Array.Empty<byte>();
         ProfileNameText.ToolTip = $"ID друга: {_friendCode}";
         UpdateMicrophoneAppearance();
+        SetVoiceUiVisibility(false);
         RefreshFriends();
         Loaded += async (_, _) =>
         {
@@ -274,6 +281,8 @@ rmdir /S /Q "{tempRoot}"
         try
         {
             _localVoiceChat = await LocalLanVoiceService.StartHostAsync(Port, _selectedInputDeviceIndex);
+            _localVoiceChat.PeerCountChanged += LocalVoicePeerCountChanged;
+            SetVoiceUiVisibility(_localVoiceChat.ConnectedPeerCount > 0);
             NetworkStatusText.Text = "● Локальный сервер запущен";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
             CallStatusText.Text = $"Ожидание участников на порту {Port}";
@@ -304,6 +313,7 @@ rmdir /S /Q "{tempRoot}"
                 PeerNameText.Text = peerName;
                 PeerDetailsText.Text = $"Подключён: {client.Client.RemoteEndPoint}";
                 CallStatusText.Text = "Соединение установлено";
+                SetVoiceUiVisibility(true);
                 StatusText.Text = $"Пользователь {peerName} подключился!";
                 NetworkStatusText.Text = "в—Џ  Пользователь подключён";
             });
@@ -326,6 +336,7 @@ rmdir /S /Q "{tempRoot}"
                     PeerNameText.Text = "Пока никто не подключён";
                     PeerDetailsText.Text = "Здесь появится информация о подключении.";
                     CallStatusText.Text = "Ожидание соединения";
+                    SetVoiceUiVisibility(false);
                     NetworkStatusText.Text = _listener == null ? "в—Џ  Не подключён" : "в—Џ  Ожидает подключения";
                 });
             }
@@ -350,6 +361,8 @@ rmdir /S /Q "{tempRoot}"
         {
             StatusText.Text = $"Подключаюсь к локальному серверу {ip}:{Port}...";
             _localVoiceChat = await LocalLanVoiceService.JoinAsync(ip, Port, _selectedInputDeviceIndex);
+            _localVoiceChat.PeerCountChanged += LocalVoicePeerCountChanged;
+            SetVoiceUiVisibility(_localVoiceChat.ConnectedPeerCount > 0);
             NetworkStatusText.Text = "● Подключено к локальному серверу";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
             PeerNameText.Text = "Локальный голосовой звонок";
@@ -380,6 +393,7 @@ rmdir /S /Q "{tempRoot}"
                     PeerNameText.Text = "Пока никто не подключён";
                     PeerDetailsText.Text = "Соединение закрыто.";
                     CallStatusText.Text = "Ожидание соединения";
+                    SetVoiceUiVisibility(false);
                     StatusText.Text = "Собеседник отключился.";
                 });
             }
@@ -453,6 +467,7 @@ rmdir /S /Q "{tempRoot}"
                 NetworkStatusText.Text = "● В сети";
                 NetworkStatusText.Foreground = Brushes.LightGreen;
                 ProfileStatusText.Text = "В голосовой комнате";
+                SetVoiceUiVisibility(true);
                 ConnectedServerPanel.Visibility = Visibility.Visible;
                 DisconnectCallButton.Visibility = Visibility.Visible;
                 MainTabs.SelectedIndex = 1;
@@ -468,6 +483,7 @@ rmdir /S /Q "{tempRoot}"
                 RoomIdBox.Text = "";
                 RefreshParticipants();
             });
+            StartHostQualityMonitor();
             _ = ReceiveRelayMessagesAsync(socket);
         }
         catch (Exception ex)
@@ -475,6 +491,7 @@ rmdir /S /Q "{tempRoot}"
             if (_relaySocket != null) { _relaySocket.Dispose(); _relaySocket = null; }
             Dispatcher.Invoke(() =>
             {
+                SetVoiceUiVisibility(false);
                 NetworkStatusText.Text = "● Не подключён";
                 NetworkStatusText.Foreground = Brushes.Orange;
                 StatusText.Text = $"Не удалось подключиться к комнате: {ex.Message}";
@@ -548,6 +565,28 @@ rmdir /S /Q "{tempRoot}"
                         StatusText.Text = peers.Length == 0 ? "Комната создана. Ждём друзей." : $"Найдено участников: {peers.Length}. Создаём P2P-соединения.";
                     });
                 }
+                else if (text.StartsWith("PONG|"))
+                {
+                    if (long.TryParse(text[5..], out var sentTicks) && sentTicks == _lastHostPingTicks)
+                    {
+                        var rtt = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - sentTicks).TotalMilliseconds;
+                        await SendRoomTextAsync("HOST_METRIC|" + rtt.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+                        Dispatcher.BeginInvoke(new Action(() => UpdateHostStatus()));
+                    }
+                }
+                else if (text.StartsWith("HOST|"))
+                {
+                    var parts = text.Split('|', 3);
+                    if (parts.Length == 3)
+                    {
+                        Dispatcher.Invoke(() =>
+                        {
+                            _currentRoomHostId = parts[1];
+                            _roomHostMode = parts[2] == "manual" ? "manual" : "auto";
+                            UpdateHostStatus();
+                        });
+                    }
+                }
                 else if (text.StartsWith("SIGNAL|"))
                 {
                     var first = text.IndexOf('|', 7);
@@ -581,11 +620,14 @@ rmdir /S /Q "{tempRoot}"
                         try
                         {
                             var bytes = Convert.FromBase64String(text[(separator + 1)..]);
-                            if (bytes.Length is > 0 and <= 45 * 1024)
+                            if (bytes.Length <= 45 * 1024)
                             {
                                 Dispatcher.Invoke(() =>
                                 {
-                                    _participantAvatarBytes[peerId] = bytes;
+                                    if (bytes.Length == 0)
+                                        _participantAvatarBytes.Remove(peerId);
+                                    else
+                                        _participantAvatarBytes[peerId] = bytes;
                                     RefreshParticipants();
                                 });
                             }
@@ -622,6 +664,7 @@ rmdir /S /Q "{tempRoot}"
                     Dispatcher.Invoke(() =>
                     {
                         _roomParticipants.Remove(text[6..]);
+                        if (_currentRoomHostId == text[6..]) _currentRoomHostId = "";
                         _participantNames.Remove(text[6..]);
                         SetParticipantSpeaking(text[6..], false);
                         RefreshParticipants();
@@ -641,6 +684,9 @@ rmdir /S /Q "{tempRoot}"
         {
             if (ReferenceEquals(_relaySocket, socket))
             {
+                _hostPingTimer?.Stop();
+                _hostPingTimer = null;
+                _currentRoomHostId = "";
                 _relaySocket = null;
                 Dispatcher.Invoke(() =>
                 {
@@ -648,6 +694,7 @@ rmdir /S /Q "{tempRoot}"
                     NetworkStatusText.Foreground = _presenceSocket?.State == WebSocketState.Open ? Brushes.LightGreen : Brushes.Orange;
                     ProfileStatusText.Text = _presenceSocket?.State == WebSocketState.Open ? "Готов принимать звонки" : "Не в сети";
                     CallStatusText.Text = "Соединение с сервером закрыто";
+                    SetVoiceUiVisibility(false);
                     DisconnectCallButton.Visibility = Visibility.Collapsed;
                     ConnectedServerPanel.Visibility = Visibility.Collapsed;
                     _roomParticipants.Clear();
@@ -659,15 +706,111 @@ rmdir /S /Q "{tempRoot}"
         }
     }
 
+    private void StartHostQualityMonitor()
+    {
+        _hostPingTimer?.Stop();
+        _hostPingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _hostPingTimer.Tick += async (_, _) =>
+        {
+            if (_relaySocket?.State != WebSocketState.Open) return;
+            _lastHostPingTicks = DateTime.UtcNow.Ticks;
+            await SendRoomTextAsync("PING|" + _lastHostPingTicks);
+        };
+        _hostPingTimer.Start();
+        _ = SendRoomTextAsync("PING|" + (_lastHostPingTicks = DateTime.UtcNow.Ticks));
+    }
+
+    private void UpdateHostStatus()
+    {
+        var hostName = _participantNames.TryGetValue(_currentRoomHostId, out var name)
+            ? name : (_currentRoomHostId == _friendCode ? _profileName : _currentRoomHostId);
+        VoiceRoomSubtitleText.Text = string.IsNullOrEmpty(_currentRoomHostId)
+            ? "Выбор сервера комнаты..."
+            : $"Сервер комнаты: {hostName} · {(_roomHostMode == "auto" ? "авто" : "вручную")}";
+        HostSettingsButton.ToolTip = $"Сервер комнаты: {hostName}. Нажми для настроек.";
+    }
+
+    private void HostSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_relaySocket?.State != WebSocketState.Open) return;
+        var dialog = new Window
+        {
+            Title = "Управление сервером комнаты",
+            Width = 430,
+            Height = 390,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(32, 33, 39)),
+            Foreground = Brushes.White
+        };
+        var panel = new StackPanel { Margin = new Thickness(22) };
+        var currentName = _participantNames.TryGetValue(_currentRoomHostId, out var saved)
+            ? saved : (_currentRoomHostId == _friendCode ? _profileName : _currentRoomHostId);
+        panel.Children.Add(new TextBlock { Text = "Текущий координатор комнаты", Foreground = Brushes.LightGray, FontSize = 12 });
+        panel.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(_currentRoomHostId) ? "Определяется..." : currentName,
+            FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 5, 0, 15) });
+        panel.Children.Add(new TextBlock { Text = "Режим выбора", Foreground = Brushes.LightGray, FontSize = 12 });
+        var mode = new ComboBox { Margin = new Thickness(0, 6, 0, 14), Padding = new Thickness(7), Background = Brushes.White, Foreground = Brushes.Black };
+        mode.Items.Add(new ComboBoxItem { Content = "Автоматически — лучший ping до Render", Tag = "auto" });
+        mode.Items.Add(new ComboBoxItem { Content = "Вручную — выбрать участника", Tag = "manual" });
+        mode.SelectedIndex = _roomHostMode == "manual" ? 1 : 0;
+        panel.Children.Add(mode);
+        panel.Children.Add(new TextBlock { Text = "Назначить координатором", Foreground = Brushes.LightGray, FontSize = 12 });
+        var participants = new ComboBox { Margin = new Thickness(0, 6, 0, 16), Padding = new Thickness(7), Background = Brushes.White, Foreground = Brushes.Black };
+        foreach (var id in _roomParticipants)
+        {
+            var display = _participantNames.TryGetValue(id, out var participantName) ? participantName : id;
+            participants.Items.Add(new ComboBoxItem { Content = id == _friendCode ? display + " (вы)" : display, Tag = id });
+            if (id == _currentRoomHostId) participants.SelectedIndex = participants.Items.Count - 1;
+        }
+        panel.Children.Add(participants);
+        var note = new TextBlock
+        {
+            Text = "Автовыбор сравнивает задержку до сервера сигнализации Render. Это пока не измерение скорости отдачи и не перенос голосового трафика через выбранный ПК. Управлять выбором может только текущий координатор комнаты.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 0, 0, 14)
+        };
+        panel.Children.Add(note);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var apply = new Button { Content = "Применить", Padding = new Thickness(16, 8, 16, 8), Background = new SolidColorBrush(Color.FromRgb(88, 101, 242)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        apply.IsEnabled = _currentRoomHostId == _friendCode;
+        if (!apply.IsEnabled) apply.ToolTip = "Изменять режим и передавать роль может только текущий координатор комнаты.";
+        apply.Click += async (_, _) =>
+        {
+            var selectedMode = (mode.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "auto";
+            await SendRoomTextAsync("HOST_MODE|" + selectedMode);
+            if (selectedMode == "manual" && participants.SelectedItem is ComboBoxItem item && item.Tag is string id)
+                await SendRoomTextAsync("HOST_SET|" + id);
+            dialog.Close();
+        };
+        var cancel = new Button { Content = "Закрыть", Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(8, 0, 0, 0) };
+        cancel.Click += (_, _) => dialog.Close();
+        buttons.Children.Add(apply);
+        buttons.Children.Add(cancel);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        dialog.ShowDialog();
+    }
+
     private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
     {
         try { _writer?.WriteLine("BYE"); } catch { }
         _client?.Close();
         _client = null;
         _writer = null;
-        if (_localVoiceChat != null) { await _localVoiceChat.DisposeAsync(); _localVoiceChat = null; }
+        if (_localVoiceChat != null)
+        {
+            _localVoiceChat.PeerCountChanged -= LocalVoicePeerCountChanged;
+            await _localVoiceChat.DisposeAsync();
+            _localVoiceChat = null;
+        }
         if (_webrtc != null) { await _webrtc.DisposeAsync(); _webrtc = null; }
+        _hostPingTimer?.Stop();
+        _hostPingTimer = null;
+        _currentRoomHostId = "";
         _microphoneEnabled = false;
+        _isDeafened = false;
+        SetVoiceUiVisibility(false);
         UpdateMicrophoneAppearance();
         DisconnectCallButton.Visibility = Visibility.Collapsed;
         MicSettingsPopup.IsOpen = false;
@@ -715,6 +858,7 @@ rmdir /S /Q "{tempRoot}"
 
     private async void MicrophoneButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isDeafened) { StatusText.Text = "Сначала включи звук кнопкой наушников."; return; }
         if (_localVoiceChat == null && _webrtc == null && (_relaySocket?.State != WebSocketState.Open || _voiceChat == null))
         {
             StatusText.Text = "Сначала подключись к звонку.";
@@ -1086,11 +1230,94 @@ rmdir /S /Q "{tempRoot}"
     private void UpdateMicrophoneAppearance()
     {
         var brush = _microphoneEnabled
-            ? new SolidColorBrush(Color.FromRgb(105, 110, 122))
+            ? new SolidColorBrush(Color.FromRgb(55, 145, 95))
             : new SolidColorBrush(Color.FromRgb(190, 55, 65));
         ProfileMicButton.Background = brush;
         MicrophoneButton.Background = brush;
-        if (RoomMicButton != null) RoomMicButton.Background = brush;
+        if (RoomMicButton != null)
+        {
+            RoomMicButton.Background = brush;
+            RoomMicButton.IsEnabled = !_isDeafened;
+        }
+        ProfileMicButton.IsEnabled = !_isDeafened;
+    }
+
+    private void LocalVoicePeerCountChanged(int count)
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_localVoiceChat == null) return;
+            if (count <= 0 && _microphoneEnabled)
+            {
+                _localVoiceChat.StopMicrophone();
+                _microphoneEnabled = false;
+                MicrophoneButton.Content = "Микрофон: выкл.";
+            }
+            SetVoiceUiVisibility(count > 0);
+        }));
+    }
+
+    private void SetVoiceUiVisibility(bool visible)
+    {
+        var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        VoiceChatPanel.Visibility = visibility;
+        ProfileMicButton.Visibility = visibility;
+        ProfileDeafenButton.Visibility = visibility;
+        DisconnectCallButton.Visibility = visibility;
+        if (!visible)
+        {
+            _isDeafened = false;
+            _webrtc?.SetDeafened(false);
+            _localVoiceChat?.SetDeafened(false);
+            _voiceChat?.SetDeafened(false);
+        }
+        UpdateMicrophoneAppearance();
+        UpdateDeafenAppearance();
+    }
+
+    private void UpdateDeafenAppearance()
+    {
+        if (ProfileDeafenButton == null) return;
+        ProfileDeafenButton.Background = _isDeafened
+            ? new SolidColorBrush(Color.FromRgb(190, 55, 65))
+            : new SolidColorBrush(Color.FromRgb(55, 58, 68));
+        ProfileDeafenButton.Content = "🎧";
+        ProfileDeafenButton.ToolTip = _isDeafened
+            ? "Включить звук (микрофон останется выключенным)"
+            : "Отключить звук и микрофон";
+    }
+
+    private async void DeafenButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_relaySocket?.State != WebSocketState.Open && _localVoiceChat == null && _voiceChat == null)
+            return;
+
+        var shouldDeafen = !_isDeafened;
+        try
+        {
+            if (shouldDeafen && _microphoneEnabled)
+            {
+                if (_localVoiceChat != null) _localVoiceChat.StopMicrophone();
+                else if (_webrtc != null) await _webrtc.StopMicrophoneAsync();
+                else if (_voiceChat != null) _voiceChat.StopMicrophone();
+                _microphoneEnabled = false;
+                MicrophoneButton.Content = "Микрофон: выкл.";
+            }
+
+            _isDeafened = shouldDeafen;
+            _webrtc?.SetDeafened(_isDeafened);
+            _localVoiceChat?.SetDeafened(_isDeafened);
+            _voiceChat?.SetDeafened(_isDeafened);
+            UpdateMicrophoneAppearance();
+            UpdateDeafenAppearance();
+            StatusText.Text = _isDeafened
+                ? "Звук и микрофон отключены. Повторное нажатие включит звук, но микрофон останется выключенным."
+                : "Звук включён. Микрофон по-прежнему выключен.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Не удалось изменить состояние звука: " + ex.Message;
+        }
     }
 
 
@@ -1133,15 +1360,6 @@ rmdir /S /Q "{tempRoot}"
             "Шумное помещение" => 650,
             _ => 420
         };
-    }
-
-    private void DeafenCheckBox_Changed(object sender, RoutedEventArgs e)
-    {
-        _webrtc?.SetDeafened(DeafenCheckBox.IsChecked == true);
-        if (DeafenCheckBox.IsChecked == true)
-            StatusText.Text = "Входящий звук отключён только у тебя.";
-        else
-            StatusText.Text = "Входящий звук включён.";
     }
 
     private void ShowScreenFrame(string participantId, byte[] frame)
@@ -1214,20 +1432,20 @@ rmdir /S /Q "{tempRoot}"
 
         var windowsList = new ListBox { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Padding = new Thickness(8) };
         foreach (var source in sources.Where(x => x.IsWindow))
-            windowsList.Items.Add(source);
+            windowsList.Items.Add(CreateScreenShareListItem(source));
         if (windowsList.Items.Count > 0) windowsList.SelectedIndex = 0;
         tabs.Items.Add(new TabItem { Header = "Окно", Content = windowsList });
 
         var screensList = new ListBox { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Padding = new Thickness(8) };
         foreach (var source in sources.Where(x => !x.IsWindow))
-            screensList.Items.Add(source);
+            screensList.Items.Add(CreateScreenShareListItem(source));
         if (screensList.Items.Count > 0) screensList.SelectedIndex = 0;
         tabs.Items.Add(new TabItem { Header = "Весь экран", Content = screensList });
         tabs.SelectedIndex = 2;
         root.Children.Add(tabs);
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-        var audioOption = new CheckBox { Content = "Поделиться системным звуком (скоро)", IsEnabled = false, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 20, 0) };
+        var audioOption = new CheckBox { Content = "Поделиться системным звуком", IsEnabled = true, IsChecked = false, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 20, 0) };
         var cancel = new Button { Content = "Отмена", Padding = new Thickness(15, 8, 15, 8), Margin = new Thickness(0, 0, 8, 0) };
         var share = new Button { Content = "Поделиться", Padding = new Thickness(18, 8, 18, 8), Background = new SolidColorBrush(Color.FromRgb(0, 104, 170)), Foreground = Brushes.White, BorderThickness = new Thickness(0), IsDefault = true };
         cancel.Click += (_, _) => dialog.Close();
@@ -1235,8 +1453,8 @@ rmdir /S /Q "{tempRoot}"
         {
             var selected = tabs.SelectedIndex switch
             {
-                1 => windowsList.SelectedItem as ScreenShareSource,
-                2 => screensList.SelectedItem as ScreenShareSource,
+                1 => (windowsList.SelectedItem as ListBoxItem)?.Tag as ScreenShareSource,
+                2 => (screensList.SelectedItem as ListBoxItem)?.Tag as ScreenShareSource,
                 _ => null
             };
             if (selected == null)
@@ -1245,6 +1463,7 @@ rmdir /S /Q "{tempRoot}"
                 return;
             }
             _screenShareSource = selected;
+            _systemAudioShareEnabled = audioOption.IsChecked == true;
             StartScreenShare();
             dialog.Close();
         };
@@ -1255,6 +1474,58 @@ rmdir /S /Q "{tempRoot}"
         root.Children.Add(footer);
         dialog.Content = root;
         dialog.ShowDialog();
+    }
+
+    private ListBoxItem CreateScreenShareListItem(ScreenShareSource source)
+    {
+        var content = new StackPanel { Width = 190, Margin = new Thickness(5) };
+        try
+        {
+            var previewBytes = ScreenCaptureService.CaptureJpeg(source);
+            content.Children.Add(new Image
+            {
+                Source = CreateAvatarImage(previewBytes),
+                Width = 176,
+                Height = 96,
+                Stretch = Stretch.Uniform,
+                Margin = new Thickness(0, 0, 0, 7)
+            });
+        }
+        catch
+        {
+            content.Children.Add(new Border
+            {
+                Width = 176,
+                Height = 96,
+                Background = new SolidColorBrush(Color.FromRgb(22, 24, 29)),
+                Child = new TextBlock
+                {
+                    Text = "Предпросмотр недоступен",
+                    Foreground = Brushes.Gray,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            });
+        }
+
+        content.Children.Add(new TextBlock
+        {
+            Text = source.Name,
+            Foreground = Brushes.White,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextAlignment = TextAlignment.Center,
+            ToolTip = source.Name
+        });
+        return new ListBoxItem
+        {
+            Content = content,
+            Tag = source,
+            Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(65, 68, 77)),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(5),
+            Padding = new Thickness(4)
+        };
     }
 
     private void StartScreenShare()
@@ -1271,6 +1542,15 @@ rmdir /S /Q "{tempRoot}"
             catch (Exception ex) { StatusText.Text = "Ошибка захвата экрана: " + ex.Message; StopScreenShare(); }
         };
         _screenShareTimer.Start();
+        if (_systemAudioShareEnabled)
+        {
+            try { _webrtc.StartSystemAudioCapture(); }
+            catch (Exception ex)
+            {
+                _systemAudioShareEnabled = false;
+                StatusText.Text = "Экран передаётся, но системный звук не удалось включить: " + ex.Message;
+            }
+        }
         ScreenShareButton.Content = "■";
         ScreenShareButton.Background = new SolidColorBrush(Color.FromRgb(190, 48, 60));
         StatusText.Text = "Демонстрация экрана запущена. Нажми кнопку ещё раз, чтобы остановить.";
@@ -1281,6 +1561,11 @@ rmdir /S /Q "{tempRoot}"
         _screenShareTimer?.Stop();
         _screenShareTimer = null;
         _screenShareSource = null;
+        if (_systemAudioShareEnabled)
+        {
+            _webrtc?.StopSystemAudioCapture();
+            _systemAudioShareEnabled = false;
+        }
         if (ScreenShareButton != null)
         {
             ScreenShareButton.Content = "▣↗";
@@ -1483,8 +1768,9 @@ rmdir /S /Q "{tempRoot}"
             _myAvatarBytes = pendingAvatarBytes;
             ProfileAvatarImage.Source = _myAvatarBytes == null ? null : CreateAvatarImage(_myAvatarBytes);
             _participantAvatarBytes[_friendCode] = _myAvatarBytes ?? Array.Empty<byte>();
-            if (_relaySocket?.State == WebSocketState.Open && _myAvatarBytes is { Length: > 0 })
-                _ = SendRoomTextAsync("AVATAR|" + _friendCode + "|" + Convert.ToBase64String(_myAvatarBytes));
+            if (_relaySocket?.State == WebSocketState.Open)
+                _ = SendRoomTextAsync("AVATAR|" + _friendCode + "|" +
+                    (_myAvatarBytes is { Length: > 0 } ? Convert.ToBase64String(_myAvatarBytes) : ""));
             _profileName = value;
             ProfileNameText.Text = value;
             UserNameBox.Text = value;
