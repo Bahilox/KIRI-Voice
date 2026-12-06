@@ -8,6 +8,4 @@ services:
     dockerContext: .
     healthCheckPath: /
     envVars:
-      - key: KIRI_RELAY_TOKEN
-        generateValue: true
     autoDeploy: true
