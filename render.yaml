@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: kiri-voice-relay
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    autoDeploy: true
