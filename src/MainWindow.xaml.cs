@@ -39,6 +39,8 @@ public partial class MainWindow : Window
     private readonly SemaphoreSlim _relaySendLock = new(1, 1);
     private bool _microphoneEnabled;
     private int _selectedInputDeviceIndex = -1;
+    private int _selectedOutputDeviceIndex = -1;
+    private bool _loadingAudioDevices;
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _speakingParticipants = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Border> _participantAvatarBorders = new(StringComparer.OrdinalIgnoreCase);
@@ -49,6 +51,7 @@ public partial class MainWindow : Window
     private static string FriendCodeFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "friend-code.txt");
     private static string FriendsFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "friends.json");
     private static string InputDeviceFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "microphone-device.txt");
+    private static string OutputDeviceFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "speaker-device.txt");
     private static string AvatarFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "avatar.jpg");
 
     public MainWindow()
@@ -57,6 +60,8 @@ public partial class MainWindow : Window
         _profileName = LoadProfileName();
         _friendCode = LoadOrCreateFriendCode();
         _selectedInputDeviceIndex = LoadInputDeviceIndex();
+        _selectedOutputDeviceIndex = LoadOutputDeviceIndex();
+        InitializeAudioPopup();
         _myAvatarBytes = LoadAvatarBytes();
         _friends.AddRange(LoadFriends());
         ProfileNameText.Text = _profileName;
@@ -424,7 +429,7 @@ rmdir /S /Q "{tempRoot}"
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
 
-            _webrtc = new WebRtcPeerService(_friendCode, SendWebRtcSignalAsync, _selectedInputDeviceIndex);
+            _webrtc = new WebRtcPeerService(_friendCode, SendWebRtcSignalAsync, _selectedInputDeviceIndex, _selectedOutputDeviceIndex);
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
             _webrtc.SpeakingChanged += (participantId, speaking) =>
                 Dispatcher.BeginInvoke(new Action(() => SetParticipantSpeaking(participantId, speaking)));
@@ -1043,6 +1048,80 @@ rmdir /S /Q "{tempRoot}"
             : new SolidColorBrush(Color.FromRgb(190, 55, 65));
         ProfileMicButton.Background = brush;
         MicrophoneButton.Background = brush;
+    }
+
+
+    private void InitializeAudioPopup()
+    {
+        _loadingAudioDevices = true;
+        InputDeviceCombo.Items.Clear();
+        InputDeviceCombo.Items.Add(new ComboBoxItem { Content = "Устройство по умолчанию Windows", Tag = -1 });
+        for (var i = 0; i < WaveIn.DeviceCount; i++)
+            InputDeviceCombo.Items.Add(new ComboBoxItem { Content = WaveIn.GetCapabilities(i).ProductName, Tag = i });
+        var inputIndex = Enumerable.Range(0, InputDeviceCombo.Items.Count)
+            .FirstOrDefault(i => InputDeviceCombo.Items[i] is ComboBoxItem item && item.Tag is int index && index == _selectedInputDeviceIndex);
+        InputDeviceCombo.SelectedIndex = inputIndex;
+
+        OutputDeviceCombo.Items.Clear();
+        OutputDeviceCombo.Items.Add(new ComboBoxItem { Content = "Устройство по умолчанию Windows", Tag = -1 });
+        for (var i = 0; i < WaveOut.DeviceCount; i++)
+            OutputDeviceCombo.Items.Add(new ComboBoxItem { Content = WaveOut.GetCapabilities(i).ProductName, Tag = i });
+        var outputIndex = Enumerable.Range(0, OutputDeviceCombo.Items.Count)
+            .FirstOrDefault(i => OutputDeviceCombo.Items[i] is ComboBoxItem item && item.Tag is int index && index == _selectedOutputDeviceIndex);
+        OutputDeviceCombo.SelectedIndex = outputIndex;
+        _loadingAudioDevices = false;
+    }
+
+    private void OpenMicSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        InitializeAudioPopup();
+        MicSettingsPopup.IsOpen = !MicSettingsPopup.IsOpen;
+    }
+
+    private void AudioDeviceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingAudioDevices) return;
+        try
+        {
+            if (InputDeviceCombo.SelectedItem is ComboBoxItem input && input.Tag is int inputIndex)
+            {
+                _selectedInputDeviceIndex = inputIndex;
+                Directory.CreateDirectory(Path.GetDirectoryName(InputDeviceFilePath)!);
+                File.WriteAllText(InputDeviceFilePath, inputIndex.ToString());
+            }
+            if (OutputDeviceCombo.SelectedItem is ComboBoxItem output && output.Tag is int outputIndex)
+            {
+                _selectedOutputDeviceIndex = outputIndex;
+                Directory.CreateDirectory(Path.GetDirectoryName(OutputDeviceFilePath)!);
+                File.WriteAllText(OutputDeviceFilePath, outputIndex.ToString());
+            }
+            if (_relaySocket?.State == WebSocketState.Open)
+                StatusText.Text = "Устройства сохранены. Новые устройства применятся при следующем звонке.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Не удалось сохранить аудиоустройство: " + ex.Message;
+        }
+    }
+
+    private void ScreenShareButton_Click(object sender, RoutedEventArgs e)
+    {
+        MessageBox.Show(this,
+            "Окно выбора источника демонстрации добавляется следующим этапом. Сейчас кнопка зарезервирована в панели звонка.",
+            "Демонстрация экрана", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private static int LoadOutputDeviceIndex()
+    {
+        try
+        {
+            if (File.Exists(OutputDeviceFilePath) &&
+                int.TryParse(File.ReadAllText(OutputDeviceFilePath).Trim(), out var index) &&
+                index >= -1 && index < WaveOut.DeviceCount)
+                return index;
+        }
+        catch { }
+        return -1;
     }
 
     private void ProfileSettingsButton_Click(object sender, RoutedEventArgs e)
