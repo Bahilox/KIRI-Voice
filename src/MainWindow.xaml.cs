@@ -14,6 +14,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using NAudio.Wave;
+using System.Runtime.InteropServices;
+using System.Windows.Threading;
 
 namespace KiriVoice;
 
@@ -41,6 +43,10 @@ public partial class MainWindow : Window
     private int _selectedInputDeviceIndex = -1;
     private int _selectedOutputDeviceIndex = -1;
     private bool _loadingAudioDevices;
+    private DispatcherTimer? _screenShareTimer;
+    private System.Drawing.Rectangle? _screenShareBounds;
+    private Window? _screenViewerWindow;
+    private Image? _screenViewerImage;
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _speakingParticipants = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Border> _participantAvatarBorders = new(StringComparer.OrdinalIgnoreCase);
@@ -433,6 +439,8 @@ rmdir /S /Q "{tempRoot}"
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
             _webrtc.SpeakingChanged += (participantId, speaking) =>
                 Dispatcher.BeginInvoke(new Action(() => SetParticipantSpeaking(participantId, speaking)));
+            _webrtc.ScreenFrameReceived += (participantId, frame) =>
+                Dispatcher.BeginInvoke(new Action(() => ShowScreenFrame(participantId, frame)));
             _participantNames.Clear();
             _participantNames[_friendCode] = _profileName;
             _roomParticipants.Clear();
@@ -450,6 +458,9 @@ rmdir /S /Q "{tempRoot}"
                 DisconnectCallButton.Visibility = Visibility.Visible;
                 MainTabs.SelectedIndex = 1;
                 ConnectedServerNameText.Text = displayName;
+                VoiceRoomTitleText.Text = "Голосовая связь подключена";
+                VoiceRoomSubtitleText.Text = displayName;
+                ChatRoomNameText.Text = displayName;
                 ConnectedServerStatusText.Text = "Подключено · ожидаем участников";
                 PeerNameText.Text = $"Комната: {displayName}";
                 PeerDetailsText.Text = $"Сервер сигнализации: {serverUri.Host}";
@@ -660,6 +671,8 @@ rmdir /S /Q "{tempRoot}"
         _microphoneEnabled = false;
         UpdateMicrophoneAppearance();
         DisconnectCallButton.Visibility = Visibility.Collapsed;
+        MicSettingsPopup.IsOpen = false;
+        StopScreenShare();
         MicrophoneButton.Content = "Микрофон: выкл.";
         if (_voiceChat != null)
         {
@@ -679,6 +692,9 @@ rmdir /S /Q "{tempRoot}"
         NetworkStatusText.Foreground = Brushes.Orange;
         ProfileStatusText.Text = "Не в сети";
         ConnectedServerPanel.Visibility = Visibility.Collapsed;
+        VoiceRoomTitleText.Text = "Голосовая связь";
+        VoiceRoomSubtitleText.Text = "Ожидание участников";
+        ChatRoomNameText.Text = "Сообщения комнаты";
         DisconnectCallButton.Visibility = Visibility.Collapsed;
         _roomParticipants.Clear();
         _speakingParticipants.Clear();
@@ -1048,6 +1064,7 @@ rmdir /S /Q "{tempRoot}"
             : new SolidColorBrush(Color.FromRgb(190, 55, 65));
         ProfileMicButton.Background = brush;
         MicrophoneButton.Background = brush;
+        if (RoomMicButton != null) RoomMicButton.Background = brush;
     }
 
 
@@ -1071,6 +1088,202 @@ rmdir /S /Q "{tempRoot}"
         OutputDeviceCombo.SelectedIndex = outputIndex;
         _loadingAudioDevices = false;
     }
+
+
+    private void AudioSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_webrtc == null) return;
+        _webrtc.InputGainPercent = (int)Math.Round(MicVolumeSlider.Value);
+        _webrtc.VoiceActivityThreshold = Math.Max(80, 900 - MicSensitivitySlider.Value * 8);
+        _webrtc.OutputVolumePercent = (int)Math.Round(OutputVolumeSlider.Value);
+    }
+
+    private void InputProfileCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_webrtc == null || InputProfileCombo.SelectedItem is not ComboBoxItem item) return;
+        _webrtc.VoiceActivityThreshold = item.Content?.ToString() switch
+        {
+            "Чёткая речь" => 300,
+            "Шумное помещение" => 650,
+            _ => 420
+        };
+    }
+
+    private void DeafenCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        _webrtc?.SetDeafened(DeafenCheckBox.IsChecked == true);
+        if (DeafenCheckBox.IsChecked == true)
+            StatusText.Text = "Входящий звук отключён только у тебя.";
+        else
+            StatusText.Text = "Входящий звук включён.";
+    }
+
+    private void ShowScreenFrame(string participantId, byte[] frame)
+    {
+        try
+        {
+            if (_screenViewerWindow == null)
+            {
+                _screenViewerImage = new Image { Stretch = Stretch.Uniform };
+                _screenViewerWindow = new Window
+                {
+                    Title = "Демонстрация экрана",
+                    Width = 900, Height = 560, MinWidth = 480, MinHeight = 300,
+                    Owner = this, Background = new SolidColorBrush(Color.FromRgb(12, 13, 16)),
+                    Content = _screenViewerImage
+                };
+                _screenViewerWindow.Closed += (_, _) => { _screenViewerWindow = null; _screenViewerImage = null; };
+                _screenViewerWindow.Show();
+            }
+            using var stream = new MemoryStream(frame);
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.StreamSource = stream;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            _screenViewerImage!.Source = bitmap;
+            _screenViewerWindow.Title = "Экран: " + (_participantNames.TryGetValue(participantId, out var name) ? name : participantId[..Math.Min(8, participantId.Length)]);
+        }
+        catch (Exception ex) { StatusText.Text = "Не удалось показать экран: " + ex.Message; }
+    }
+
+    private async void ScreenShareButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_webrtc == null || _relaySocket?.State != WebSocketState.Open)
+        {
+            StatusText.Text = "Сначала подключись к голосовой комнате.";
+            return;
+        }
+        if (_screenShareTimer != null)
+        {
+            StopScreenShare();
+            return;
+        }
+
+        var dialog = new Window
+        {
+            Title = "Выберите, чем поделиться",
+            Width = 650, Height = 490, Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = new SolidColorBrush(Color.FromRgb(30, 31, 35)),
+            Foreground = Brushes.White, ResizeMode = ResizeMode.NoResize
+        };
+        var root = new DockPanel { Margin = new Thickness(18) };
+        var header = new StackPanel();
+        header.Children.Add(new TextBlock { Text = "Выберите источник демонстрации", FontSize = 17, FontWeight = FontWeights.SemiBold });
+        header.Children.Add(new TextBlock { Text = "Выбранный экран или окно увидят участники текущего звонка.", Foreground = Brushes.LightGray, Margin = new Thickness(0, 5, 0, 14) });
+        DockPanel.SetDock(header, Dock.Top);
+        root.Children.Add(header);
+
+        var sources = new ListBox { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        var fullBounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1280, 720);
+        sources.Items.Add(new ShareSource("Весь экран", fullBounds));
+        foreach (var window in EnumerateShareWindows())
+            sources.Items.Add(window);
+        sources.SelectedIndex = 0;
+        root.Children.Add(sources);
+
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        var audioOption = new CheckBox { Content = "Поделиться системным звуком (пока недоступно)", IsEnabled = false, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 20, 0) };
+        var cancel = new Button { Content = "Отмена", Padding = new Thickness(15, 8, 15, 8), Margin = new Thickness(0, 0, 8, 0) };
+        var share = new Button { Content = "Поделиться", Padding = new Thickness(18, 8, 18, 8), Background = new SolidColorBrush(Color.FromRgb(0, 104, 170)), Foreground = Brushes.White, BorderThickness = new Thickness(0), IsDefault = true };
+        cancel.Click += (_, _) => dialog.Close();
+        share.Click += (_, _) =>
+        {
+            if (sources.SelectedItem is not ShareSource selected) return;
+            _screenShareBounds = selected.Bounds;
+            StartScreenShare();
+            dialog.Close();
+        };
+        footer.Children.Add(audioOption);
+        footer.Children.Add(cancel);
+        footer.Children.Add(share);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
+        dialog.Content = root;
+        dialog.ShowDialog();
+    }
+
+    private sealed record ShareSource(string Name, System.Drawing.Rectangle Bounds)
+    {
+        public override string ToString() => Name;
+    }
+
+    private static List<ShareSource> EnumerateShareWindows()
+    {
+        var items = new List<ShareSource>();
+        EnumWindows((handle, _) =>
+        {
+            if (!IsWindowVisible(handle)) return true;
+            var length = GetWindowTextLength(handle);
+            if (length <= 0) return true;
+            var builder = new StringBuilder(length + 1);
+            GetWindowText(handle, builder, builder.Capacity);
+            var title = builder.ToString().Trim();
+            if (string.IsNullOrWhiteSpace(title)) return true;
+            if (GetWindowRect(handle, out var rect) && rect.Right > rect.Left && rect.Bottom > rect.Top)
+                items.Add(new ShareSource(title, new System.Drawing.Rectangle(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top)));
+            return true;
+        }, IntPtr.Zero);
+        return items;
+    }
+
+    private void StartScreenShare()
+    {
+        if (_screenShareBounds == null || _webrtc == null) return;
+        _screenShareTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        _screenShareTimer.Tick += (_, _) =>
+        {
+            try
+            {
+                var bounds = _screenShareBounds.Value;
+                using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+                    graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, System.Drawing.CopyPixelOperation.SourceCopy);
+                var targetWidth = Math.Min(960, bitmap.Width);
+                var targetHeight = Math.Max(1, bitmap.Height * targetWidth / bitmap.Width);
+                using var scaled = new System.Drawing.Bitmap(targetWidth, targetHeight);
+                using (var graphics = System.Drawing.Graphics.FromImage(scaled))
+                {
+                    graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    graphics.DrawImage(bitmap, 0, 0, targetWidth, targetHeight);
+                }
+                using var stream = new MemoryStream();
+                var codec = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
+                using var parameters = new System.Drawing.Imaging.EncoderParameters(1);
+                parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 48L);
+                scaled.Save(stream, codec, parameters);
+                var bytes = stream.ToArray();
+                if (bytes.Length <= 60 * 1024) _webrtc?.SendScreenFrame(bytes);
+            }
+            catch (Exception ex) { StatusText.Text = "Ошибка захвата экрана: " + ex.Message; StopScreenShare(); }
+        };
+        _screenShareTimer.Start();
+        ScreenShareButton.Content = "■";
+        ScreenShareButton.Background = new SolidColorBrush(Color.FromRgb(190, 48, 60));
+        StatusText.Text = "Демонстрация экрана запущена. Нажми кнопку ещё раз, чтобы остановить.";
+    }
+
+    private void StopScreenShare()
+    {
+        _screenShareTimer?.Stop();
+        _screenShareTimer = null;
+        _screenShareBounds = null;
+        if (ScreenShareButton != null)
+        {
+            ScreenShareButton.Content = "▣↗";
+            ScreenShareButton.Background = new SolidColorBrush(Color.FromRgb(37, 38, 44));
+        }
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extraData);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
 
     private void OpenMicSettingsButton_Click(object sender, RoutedEventArgs e)
     {
