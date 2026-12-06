@@ -44,6 +44,7 @@ public partial class MainWindow : Window
     private bool _loadingAudioDevices;
     private DispatcherTimer? _screenShareTimer;
     private ScreenShareSource? _screenShareSource;
+    private bool _systemAudioShareEnabled;
     private Window? _screenViewerWindow;
     private Image? _screenViewerImage;
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
@@ -1230,7 +1231,7 @@ rmdir /S /Q "{tempRoot}"
         root.Children.Add(tabs);
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-        var audioOption = new CheckBox { Content = "Поделиться системным звуком (скоро)", IsEnabled = false, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 20, 0) };
+        var audioOption = new CheckBox { Content = "Поделиться системным звуком", IsEnabled = true, IsChecked = false, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 20, 0) };
         var cancel = new Button { Content = "Отмена", Padding = new Thickness(15, 8, 15, 8), Margin = new Thickness(0, 0, 8, 0) };
         var share = new Button { Content = "Поделиться", Padding = new Thickness(18, 8, 18, 8), Background = new SolidColorBrush(Color.FromRgb(0, 104, 170)), Foreground = Brushes.White, BorderThickness = new Thickness(0), IsDefault = true };
         cancel.Click += (_, _) => dialog.Close();
@@ -1248,6 +1249,7 @@ rmdir /S /Q "{tempRoot}"
                 return;
             }
             _screenShareSource = selected;
+            _systemAudioShareEnabled = audioOption.IsChecked == true;
             StartScreenShare();
             dialog.Close();
         };
@@ -1274,6 +1276,15 @@ rmdir /S /Q "{tempRoot}"
             catch (Exception ex) { StatusText.Text = "Ошибка захвата экрана: " + ex.Message; StopScreenShare(); }
         };
         _screenShareTimer.Start();
+        if (_systemAudioShareEnabled)
+        {
+            try { _webrtc.StartSystemAudioCapture(); }
+            catch (Exception ex)
+            {
+                _systemAudioShareEnabled = false;
+                StatusText.Text = "Экран передаётся, но системный звук не удалось включить: " + ex.Message;
+            }
+        }
         ScreenShareButton.Content = "■";
         ScreenShareButton.Background = new SolidColorBrush(Color.FromRgb(190, 48, 60));
         StatusText.Text = "Демонстрация экрана запущена. Нажми кнопку ещё раз, чтобы остановить.";
@@ -1284,6 +1295,11 @@ rmdir /S /Q "{tempRoot}"
         _screenShareTimer?.Stop();
         _screenShareTimer = null;
         _screenShareSource = null;
+        if (_systemAudioShareEnabled)
+        {
+            _webrtc?.StopSystemAudioCapture();
+            _systemAudioShareEnabled = false;
+        }
         if (ScreenShareButton != null)
         {
             ScreenShareButton.Content = "▣↗";
