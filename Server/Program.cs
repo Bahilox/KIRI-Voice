@@ -74,7 +74,8 @@ app.Map("/presence/{userId}", async (HttpContext context, string userId) =>
     catch (WebSocketException) { }
     finally
     {
-        onlineUsers.TryRemove(new KeyValuePair<string, Peer>(userId, peer));
+        if (onlineUsers.TryGetValue(userId, out var current) && ReferenceEquals(current, peer))
+            onlineUsers.TryRemove(userId, out _);
         peer.Dispose();
     }
     return Results.Empty;
