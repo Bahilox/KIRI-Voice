@@ -22,6 +22,8 @@ public partial class MainWindow : Window
     private ClientWebSocket? _relaySocket;
     private VoiceChatService? _voiceChat;
     private LocalLanVoiceService? _localVoiceChat;
+    private WebRtcPeerService? _webrtc;
+    private readonly SemaphoreSlim _relaySendLock = new(1, 1);
     private bool _microphoneEnabled;
 
     public MainWindow()
@@ -353,7 +355,8 @@ rmdir /S /Q "{tempRoot}"
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
             DeviceCredentialStore.Save(relayToken);
-            _voiceChat = new VoiceChatService(socket);
+            _webrtc = new WebRtcPeerService(name, SendWebRtcSignalAsync);
+            _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
 
             NetworkStatusText.Text = "в—Џ  Подключено к интернет-серверу";
             NetworkStatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
@@ -371,6 +374,20 @@ rmdir /S /Q "{tempRoot}"
             NetworkStatusText.Text = "в—Џ  Не подключён";
             StatusText.Text = $"Не удалось подключиться к серверу: {ex.Message}";
         }
+    }
+
+    private async Task SendWebRtcSignalAsync(string targetId, string signalJson)
+    {
+        var socket = _relaySocket;
+        if (socket == null || socket.State != WebSocketState.Open) return;
+        var payload = Encoding.UTF8.GetBytes($"SIGNAL|{targetId}|{signalJson}");
+        await _relaySendLock.WaitAsync();
+        try
+        {
+            if (socket.State == WebSocketState.Open)
+                await socket.SendAsync(payload, WebSocketMessageType.Text, true, CancellationToken.None);
+        }
+        finally { _relaySendLock.Release(); }
     }
 
     private async Task ReceiveRelayMessagesAsync(ClientWebSocket socket)
@@ -393,32 +410,50 @@ rmdir /S /Q "{tempRoot}"
 
                 var payload = message.ToArray();
                 if (result.MessageType == WebSocketMessageType.Binary)
-                {
-                    _voiceChat?.PlayReceivedAudio(payload);
-                    continue;
-                }
+                    continue; // WebRTC media is sent peer-to-peer, never through the relay.
+
                 var text = Encoding.UTF8.GetString(payload);
-                Dispatcher.Invoke(() =>
+                if (text.StartsWith("PEERS|"))
                 {
-                    if (text.StartsWith("JOIN|"))
+                    var peers = text[6..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    foreach (var peerId in peers)
+                        await _webrtc!.CreateOfferAsync(peerId);
+                    Dispatcher.Invoke(() =>
                     {
-                        var peer = text[5..];
-                        PeerNameText.Text = peer;
-                        PeerDetailsText.Text = "Участник подключился к общей комнате.";
-                        StatusText.Text = $"В комнате появился участник: {peer}";
+                        PeerNameText.Text = peers.Length == 0 ? $"Комната: {RoomIdBox.Text.Trim()}" : string.Join(", ", peers);
+                        PeerDetailsText.Text = "Устанавливаем прямые WebRTC-соединения...";
+                        StatusText.Text = peers.Length == 0 ? "Комната создана. Ждём друзей." : $"Найдено участников: {peers.Length}. Создаём P2P-соединения.";
+                    });
+                }
+                else if (text.StartsWith("SIGNAL|"))
+                {
+                    var first = text.IndexOf('|', 7);
+                    if (first > 7)
+                    {
+                        var fromId = text[7..first];
+                        var signalJson = text[(first + 1)..];
+                        await _webrtc!.HandleSignalAsync(fromId, signalJson);
                     }
-                    else if (text.StartsWith("LEAVE|"))
+                }
+                else if (text.StartsWith("JOIN|"))
+                {
+                    var peerId = text[5..];
+                    Dispatcher.Invoke(() =>
+                    {
+                        PeerNameText.Text = peerId;
+                        PeerDetailsText.Text = "Новый участник подключился. Он инициирует прямое соединение.";
+                        StatusText.Text = $"В комнате появился участник: {peerId}";
+                    });
+                }
+                else if (text.StartsWith("LEAVE|"))
+                {
+                    Dispatcher.Invoke(() =>
                     {
                         PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
                         PeerDetailsText.Text = "Другой участник отключился.";
                         StatusText.Text = "Участник покинул комнату.";
-                    }
-                    else
-                    {
-                        PeerDetailsText.Text = "Получено сообщение от участника.";
-                        StatusText.Text = $"Получено сообщение ({message.Length} байт).";
-                    }
-                });
+                    });
+                }
             }
         }
         catch (Exception ex)
@@ -448,6 +483,7 @@ rmdir /S /Q "{tempRoot}"
         _client = null;
         _writer = null;
         if (_localVoiceChat != null) { await _localVoiceChat.DisposeAsync(); _localVoiceChat = null; }
+        if (_webrtc != null) { await _webrtc.DisposeAsync(); _webrtc = null; }
         if (_voiceChat != null)
         {
             await _voiceChat.DisposeAsync();
@@ -481,9 +517,9 @@ rmdir /S /Q "{tempRoot}"
 
     private void MicrophoneButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_localVoiceChat == null && (_relaySocket?.State != WebSocketState.Open || _voiceChat == null))
+        if (_localVoiceChat == null && _webrtc == null && (_relaySocket?.State != WebSocketState.Open || _voiceChat == null))
         {
-            StatusText.Text = "Сначала подключись к локальному или интернет-звонку.";
+            StatusText.Text = "Сначала подключись к звонку.";
             return;
         }
         try
@@ -491,6 +527,7 @@ rmdir /S /Q "{tempRoot}"
             if (!_microphoneEnabled)
             {
                 if (_localVoiceChat != null) _localVoiceChat.StartMicrophone();
+                else if (_webrtc != null) _webrtc.StartMicrophoneAsync().GetAwaiter().GetResult();
                 else _voiceChat!.StartMicrophone();
                 _microphoneEnabled = true;
                 MicrophoneButton.Content = "Микрофон: вкл.";
@@ -500,6 +537,7 @@ rmdir /S /Q "{tempRoot}"
             else
             {
                 if (_localVoiceChat != null) _localVoiceChat.StopMicrophone();
+                else if (_webrtc != null) _webrtc.StopMicrophoneAsync().GetAwaiter().GetResult();
                 else _voiceChat!.StopMicrophone();
                 _microphoneEnabled = false;
                 MicrophoneButton.Content = "Микрофон: выкл.";
