@@ -1177,7 +1177,7 @@ rmdir /S /Q "{tempRoot}"
         root.Children.Add(header);
 
         var sources = new ListBox { Background = new SolidColorBrush(Color.FromRgb(43, 45, 51)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
-        var fullBounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1280, 720);
+        var fullBounds = new System.Drawing.Rectangle(0, 0, GetSystemMetrics(0), GetSystemMetrics(1));
         sources.Items.Add(new ShareSource("Весь экран", fullBounds));
         foreach (var window in EnumerateShareWindows())
             sources.Items.Add(window);
@@ -1278,6 +1278,7 @@ rmdir /S /Q "{tempRoot}"
     }
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extraData);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
