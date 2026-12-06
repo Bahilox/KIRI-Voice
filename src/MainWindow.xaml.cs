@@ -1005,15 +1005,98 @@ rmdir /S /Q "{tempRoot}"
 
     private void ProfileSettingsButton_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new Window { Title = "Редактировать профиль", Width = 360, Height = 190,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this, ResizeMode = ResizeMode.NoResize,
-            Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), Foreground = Brushes.White };
-        var panel = new StackPanel { Margin = new Thickness(18) };
-        panel.Children.Add(new TextBlock { Text = "Имя пользователя", Margin = new Thickness(0, 0, 0, 8), Foreground = Brushes.LightGray });
+        var dialog = new Window
+        {
+            Title = "Настройки KIRI Voice", Width = 500, Height = 360,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(30, 32, 39)), Foreground = Brushes.White
+        };
+        var tabs = new TabControl { Margin = new Thickness(14) };
+
+        var profilePanel = new StackPanel { Margin = new Thickness(16) };
+        profilePanel.Children.Add(new TextBlock { Text = "Имя пользователя", Foreground = Brushes.LightGray, Margin = new Thickness(0, 0, 0, 8) });
         var nameBox = new TextBox { Text = _profileName, Padding = new Thickness(9),
             Background = new SolidColorBrush(Color.FromRgb(23, 26, 33)), Foreground = Brushes.White };
-        panel.Children.Add(nameBox);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        profilePanel.Children.Add(nameBox);
+        tabs.Items.Add(new TabItem { Header = "Профиль", Content = profilePanel });
+
+        var soundPanel = new StackPanel { Margin = new Thickness(16) };
+        soundPanel.Children.Add(new TextBlock { Text = "УСТРОЙСТВО ВВОДА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 0, 8) });
+        var devices = new ComboBox { Padding = new Thickness(8), MinWidth = 390 };
+        for (var i = 0; i < WaveInEvent.DeviceCount; i++)
+            devices.Items.Add(new ComboBoxItem { Content = WaveInEvent.GetCapabilities(i).ProductName, Tag = i });
+        if (devices.Items.Count == 0)
+            devices.Items.Add(new ComboBoxItem { Content = "Микрофоны не найдены", Tag = 0, IsEnabled = false });
+        var selected = Enumerable.Range(0, devices.Items.Count)
+            .FirstOrDefault(i => devices.Items[i] is ComboBoxItem item && item.Tag is int index && index == _selectedInputDeviceIndex);
+        devices.SelectedIndex = selected;
+        soundPanel.Children.Add(devices);
+
+        soundPanel.Children.Add(new TextBlock { Text = "ПРОВЕРКА МИКРОФОНА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.Gray, Margin = new Thickness(0, 22, 0, 8) });
+        var level = new ProgressBar { Height = 14, Minimum = 0, Maximum = 100, Value = 0 };
+        soundPanel.Children.Add(level);
+        var testStatus = new TextBlock { Text = "Нажми «Начать проверку» и произнеси несколько слов.", Foreground = Brushes.LightGray, FontSize = 11, Margin = new Thickness(0, 8, 0, 10) };
+        soundPanel.Children.Add(testStatus);
+        var testButton = new Button { Content = "Начать проверку", Padding = new Thickness(12, 7, 12, 7), HorizontalAlignment = HorizontalAlignment.Left };
+        WaveInEvent? testInput = null;
+        testButton.Click += (_, _) =>
+        {
+            if (testInput != null)
+            {
+                try { testInput.StopRecording(); } catch { }
+                testInput.Dispose();
+                testInput = null;
+                testButton.Content = "Начать проверку";
+                testStatus.Text = "Проверка остановлена.";
+                level.Value = 0;
+                return;
+            }
+            if (devices.SelectedItem is not ComboBoxItem selectedItem || selectedItem.Tag is not int deviceIndex)
+            {
+                testStatus.Text = "Выбери доступный микрофон.";
+                return;
+            }
+            try
+            {
+                testInput = new WaveInEvent { DeviceNumber = deviceIndex, WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50, NumberOfBuffers = 3 };
+                testInput.DataAvailable += (_, args) =>
+                {
+                    if (args.BytesRecorded < 2) return;
+                    double sum = 0;
+                    var count = args.BytesRecorded / 2;
+                    for (var i = 0; i < count; i++)
+                    {
+                        var sample = BitConverter.ToInt16(args.Buffer, i * 2);
+                        sum += (double)sample * sample;
+                    }
+                    var rms = Math.Sqrt(sum / count);
+                    var value = Math.Clamp(rms / 5000.0 * 100.0, 0, 100);
+                    Dispatcher.Invoke(() => level.Value = value);
+                };
+                testInput.RecordingStopped += (_, args) =>
+                {
+                    if (args.Exception != null)
+                        Dispatcher.Invoke(() => testStatus.Text = "Ошибка микрофона: " + args.Exception.Message);
+                };
+                testInput.StartRecording();
+                testButton.Content = "Остановить проверку";
+                testStatus.Text = "Говори в микрофон — индикатор должен двигаться.";
+            }
+            catch (Exception ex)
+            {
+                testInput?.Dispose();
+                testInput = null;
+                testStatus.Text = "Не удалось запустить микрофон: " + ex.Message;
+            }
+        };
+        soundPanel.Children.Add(testButton);
+        tabs.Items.Add(new TabItem { Header = "Звук", Content = soundPanel });
+
+        var root = new DockPanel();
+        DockPanel.SetDock(tabs, Dock.Top);
+        root.Children.Add(tabs);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(14, 0, 14, 14) };
         var save = new Button { Content = "Сохранить", Padding = new Thickness(14, 7, 14, 7), IsDefault = true };
         var cancel = new Button { Content = "Отмена", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
         save.Click += (_, _) =>
@@ -1024,8 +1107,17 @@ rmdir /S /Q "{tempRoot}"
                 MessageBox.Show(dialog, "Имя должно содержать от 1 до 32 символов.", "Профиль", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            try { SaveProfileName(value); }
-            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Профиль"); return; }
+            try
+            {
+                SaveProfileName(value);
+                if (devices.SelectedItem is ComboBoxItem item && item.Tag is int index)
+                {
+                    _selectedInputDeviceIndex = index;
+                    Directory.CreateDirectory(Path.GetDirectoryName(InputDeviceFilePath)!);
+                    File.WriteAllText(InputDeviceFilePath, index.ToString());
+                }
+            }
+            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Настройки"); return; }
             _profileName = value;
             ProfileNameText.Text = value;
             UserNameBox.Text = value;
@@ -1034,11 +1126,35 @@ rmdir /S /Q "{tempRoot}"
             dialog.DialogResult = true;
             dialog.Close();
         };
+        cancel.Click += (_, _) => dialog.Close();
         buttons.Children.Add(save);
         buttons.Children.Add(cancel);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        root.Children.Add(buttons);
+        dialog.Content = root;
+        dialog.Closed += (_, _) =>
+        {
+            if (testInput != null)
+            {
+                try { testInput.StopRecording(); } catch { }
+                testInput.Dispose();
+                testInput = null;
+            }
+        };
         dialog.ShowDialog();
+    }
+
+    private static int LoadInputDeviceIndex()
+    {
+        try
+        {
+            if (File.Exists(InputDeviceFilePath) &&
+                int.TryParse(File.ReadAllText(InputDeviceFilePath).Trim(), out var index) &&
+                index >= 0 && index < WaveInEvent.DeviceCount)
+                return index;
+        }
+        catch { }
+        return 0;
     }
 
     private void RefreshParticipants()
