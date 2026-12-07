@@ -1990,6 +1990,7 @@ rmdir /S /Q "{tempRoot}"
                 var manifest = await FileTransferManifest.CreateAsync(path, CancellationToken.None);
                 if (_webrtc != connection) return;
                 _offeredFilePaths[manifest.Sha256] = path;
+                _fileManifests[manifest.Sha256] = manifest;
                 var packet = Encoding.UTF8.GetBytes("OFFER|" + JsonSerializer.Serialize(manifest));
                 var count = 0;
                 foreach (var peer in connection.FilePeers)
@@ -2002,19 +2003,170 @@ rmdir /S /Q "{tempRoot}"
         }
     }
 
-    private void ReceiveFileOffer(string participantId, byte[] packet)
+    private readonly Dictionary<string, FileTransferManifest> _fileManifests = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> _fileSources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TaskCompletionSource<byte[]>> _chunkRequests = new();
+    private readonly HashSet<string> _activeDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private bool _allowFileSeeding = true;
+
+    private bool TryFileSend(string peer, byte[] packet)
     {
-        if (packet.Length > 8192) return;
-        var text = Encoding.UTF8.GetString(packet);
-        if (!text.StartsWith("OFFER|", StringComparison.Ordinal)) return;
+        try { return _webrtc?.SendFilePacket(peer, packet) == true; }
+        catch { return false; }
+    }
+
+    private void AdvertiseFile(FileTransferManifest manifest)
+    {
+        var packet = Encoding.UTF8.GetBytes("OFFER|" + JsonSerializer.Serialize(manifest));
+        foreach (var peer in _webrtc?.FilePeers ?? Array.Empty<string>()) TryFileSend(peer, packet);
+    }
+
+    private async void ReceiveFileOffer(string participantId, byte[] packet)
+    {
         try
         {
+            if (packet.Length > 0 && packet[0] == 1)
+            {
+                if (packet.Length < 49) return;
+                var id = new Guid(packet.AsSpan(1, 16)).ToString("N");
+                if (!_chunkRequests.TryGetValue(participantId + ":" + id, out var request)) return;
+                var data = packet.AsSpan(49).ToArray();
+                if (CryptographicOperations.FixedTimeEquals(SHA256.HashData(data), packet.AsSpan(17, 32)))
+                    request.TrySetResult(data);
+                return;
+            }
+            if (packet.Length > 8192) return;
+            var text = Encoding.UTF8.GetString(packet);
+            if (text.StartsWith("GET|", StringComparison.Ordinal))
+            {
+                var fields = text.Split('|');
+                if (fields.Length != 4 || !_allowFileSeeding || !Guid.TryParseExact(fields[3], "N", out var requestId) ||
+                    !_offeredFilePaths.TryGetValue(fields[1], out var path) ||
+                    !_fileManifests.TryGetValue(fields[1], out var local) ||
+                    !long.TryParse(fields[2], out var index) || index < 0 || index >= local.ChunkCount) return;
+                var size = local.GetChunkLength(index);
+                var reply = new byte[49 + size];
+                reply[0] = 1;
+                requestId.TryWriteBytes(reply.AsSpan(1, 16));
+                await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 32768, true);
+                if (input.Length != local.Length) return;
+                input.Position = index * local.ChunkSize;
+                await input.ReadExactlyAsync(reply.AsMemory(49, size));
+                SHA256.HashData(reply.AsSpan(49)).CopyTo(reply.AsSpan(17, 32));
+                TryFileSend(participantId, reply);
+                return;
+            }
+            if (!text.StartsWith("OFFER|", StringComparison.Ordinal)) return;
             var manifest = JsonSerializer.Deserialize<FileTransferManifest>(text.Substring(6));
             if (manifest == null || !manifest.IsValid) return;
-            var name = _participantNames.TryGetValue(participantId, out var display) ? display : participantId;
-            AddChatMessage(name, "📎 " + manifest.Name + " · " + manifest.Length.ToString("N0") + " байт");
+            if (!_fileSources.TryGetValue(manifest.Sha256, out var sources))
+            {
+                sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                _fileSources[manifest.Sha256] = sources;
+                var name = _participantNames.TryGetValue(participantId, out var display) ? display : participantId;
+                AddFileDownloadCard(name, manifest);
+            }
+            sources.Add(participantId);
         }
-        catch (JsonException) { }
+        catch (Exception ex) { StatusText.Text = "Ошибка передачи файла: " + ex.Message; }
+    }
+
+    private void AddFileDownloadCard(string sender, FileTransferManifest manifest)
+    {
+        var panel = new StackPanel { Margin = new Thickness(8) };
+        panel.Children.Add(new TextBlock { Text = sender + " · " + manifest.Name, Foreground = Brushes.WhiteSmoke, TextWrapping = TextWrapping.Wrap });
+        var status = new TextBlock { Text = manifest.Length.ToString("N0") + " байт", Foreground = Brushes.LightGray };
+        panel.Children.Add(status);
+        var progress = new ProgressBar { Height = 6, Minimum = 0, Maximum = 100, Margin = new Thickness(0, 5, 0, 5) };
+        panel.Children.Add(progress);
+        var download = new Button { Content = "Скачать", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 4, 10, 4) };
+        var cancel = new Button { Content = "Отмена", HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+        panel.Children.Add(download);
+        panel.Children.Add(cancel);
+        CancellationTokenSource? cts = null;
+        cancel.Click += (_, _) => cts?.Cancel();
+        download.Click += async (_, _) =>
+        {
+            if (!_activeDownloads.Add(manifest.Sha256)) return;
+            cts = new CancellationTokenSource();
+            download.IsEnabled = false;
+            cancel.Visibility = Visibility.Visible;
+            try
+            {
+                var path = await DownloadOfferedFileAsync(manifest, progress, status, cts.Token);
+                download.Content = "Скачано";
+                status.Text = "Сохранено: " + path;
+                if (_allowFileSeeding) AdvertiseFile(manifest);
+            }
+            catch (Exception ex) { status.Text = ex is OperationCanceledException ? "Отменено" : ex.Message; download.IsEnabled = true; }
+            finally { cancel.Visibility = Visibility.Collapsed; cts.Dispose(); cts = null; _activeDownloads.Remove(manifest.Sha256); }
+        };
+        ChatMessagesPanel.Children.Add(panel);
+        ChatScrollViewer.ScrollToEnd();
+    }
+
+    private async Task<byte[]> RequestFileChunkAsync(string peer, FileTransferManifest manifest, long index, CancellationToken token)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var key = peer + ":" + id;
+        var response = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _chunkRequests[key] = response;
+        try
+        {
+            if (!TryFileSend(peer, Encoding.UTF8.GetBytes($"GET|{manifest.Sha256}|{index}|{id}")))
+                throw new IOException("Источник отключён.");
+            var bytes = await response.Task.WaitAsync(TimeSpan.FromSeconds(8), token);
+            if (bytes.Length != manifest.GetChunkLength(index)) throw new IOException("Неверный размер части.");
+            return bytes;
+        }
+        finally { _chunkRequests.Remove(key); }
+    }
+
+    private async Task<string> DownloadOfferedFileAsync(FileTransferManifest manifest, ProgressBar progress, TextBlock status, CancellationToken token)
+    {
+        if (!FileTransferStorage.HasSpace(manifest.Length)) throw new IOException("Недостаточно места на диске.");
+        var temp = Path.Combine(FileTransferStorage.Temp, Guid.NewGuid().ToString("N") + ".part");
+        var watch = Stopwatch.StartNew();
+        long written = 0;
+        try
+        {
+            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+            {
+                for (long index = 0; index < manifest.ChunkCount;)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var peers = _webrtc?.FilePeers.Where(p => _fileSources.TryGetValue(manifest.Sha256, out var sources) && sources.Contains(p)).ToArray() ?? Array.Empty<string>();
+                    if (peers.Length == 0) throw new IOException("Нет доступных источников файла.");
+                    var count = (int)Math.Min(Math.Min(peers.Length, 8), manifest.ChunkCount - index);
+                    var start = index;
+                    var tasks = Enumerable.Range(0, count).Select(async offset =>
+                    {
+                        for (var attempt = 0; attempt < peers.Length; attempt++)
+                        {
+                            try { return await RequestFileChunkAsync(peers[(offset + attempt) % peers.Length], manifest, start + offset, token); }
+                            catch (Exception ex) when (ex is IOException || ex is TimeoutException) { }
+                        }
+                        throw new IOException("Все источники части недоступны.");
+                    }).ToArray();
+                    var chunks = await Task.WhenAll(tasks);
+                    foreach (var chunk in chunks) { await output.WriteAsync(chunk.AsMemory(), token); written += chunk.Length; }
+                    index += count;
+                    var speed = written / Math.Max(0.1, watch.Elapsed.TotalSeconds);
+                    progress.Value = manifest.Length == 0 ? 100 : 100.0 * written / manifest.Length;
+                    status.Text = $"{progress.Value:F1}% · {speed / 1048576:F2} МиБ/с · осталось {(manifest.Length - written) / Math.Max(1, speed):F0} с";
+                }
+            }
+            if (!await FileTransferStorage.VerifyAsync(temp, manifest, token)) throw new IOException("SHA-256 файла не совпадает.");
+            var ext = Path.GetExtension(manifest.Name).ToLowerInvariant();
+            var folder = Path.Combine(FileTransferStorage.Root, new[] { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp" }.Contains(ext) ? "Images" : "Files");
+            var destination = Path.Combine(folder, Guid.NewGuid().ToString("N") + "_" + manifest.Name);
+            File.Move(temp, destination);
+            _offeredFilePaths[manifest.Sha256] = destination;
+            _fileManifests[manifest.Sha256] = manifest;
+            progress.Value = 100;
+            return destination;
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
     private async void SendChatButton_Click(object sender, RoutedEventArgs e)
