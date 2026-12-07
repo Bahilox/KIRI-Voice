@@ -101,22 +101,49 @@ jobs:
             "X-GitHub-Api-Version" = "2022-11-28"
           }
           $repo = $env:GITHUB_REPOSITORY
-          $currentTag = $env:CURRENT_TAG
+          $currentTag = ([string]$env:CURRENT_TAG).Trim()
+
+          # Do not delete anything unless the new release is visible in GitHub.
+          $latestRelease = $null
+          for ($attempt = 0; $attempt -lt 10; $attempt++) {
+            try {
+              $latestRelease = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/tags/$currentTag"
+              if ($latestRelease -and ([string]$latestRelease.tag_name).Trim() -eq $currentTag) { break }
+            } catch {
+              $latestRelease = $null
+            }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $latestRelease -or ([string]$latestRelease.tag_name).Trim() -ne $currentTag) {
+            throw "Release $currentTag is not visible; refusing to delete any versions."
+          }
 
           $releases = @(Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases?per_page=100")
           foreach ($release in $releases) {
-            if ($release.tag_name -ne $currentTag) {
-              Invoke-RestMethod -Method Delete -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/$($release.id)" | Out-Null
-            }
+            $releaseTag = ([string]$release.tag_name).Trim()
+            if ($release.id -eq $latestRelease.id -or $releaseTag -eq $currentTag) { continue }
+            Write-Host "Deleting old release $releaseTag"
+            Invoke-RestMethod -Method Delete -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/$($release.id)" | Out-Null
           }
 
+          # Remove old tag refs too; ignore refs already removed by release cleanup.
           $tags = @(Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/git/matching-refs/tags/")
           foreach ($tag in $tags) {
-            $tagName = $tag.ref.Substring("refs/tags/".Length)
-            if ($tagName -ne $currentTag) {
-              $encodedTag = [Uri]::EscapeDataString($tagName)
+            $tagRef = [string]$tag.ref
+            if (-not $tagRef.StartsWith("refs/tags/")) { continue }
+            $tagName = $tagRef.Substring("refs/tags/".Length)
+            if ($tagName -eq $currentTag) { continue }
+            $encodedTag = [Uri]::EscapeDataString($tagName)
+            try {
               Invoke-RestMethod -Method Delete -Headers $headers -Uri "https://api.github.com/repos/$repo/git/refs/tags/$encodedTag" | Out-Null
+              Write-Host "Deleted old tag $tagName"
+            } catch {
+              $status = 0
+              if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+                $status = [int]$_.Exception.Response.StatusCode
+              }
+              if ($status -ne 404 -and $status -ne 422) { throw }
+              Write-Host "Old tag $tagName was already absent"
             }
           }
-
-          Write-Host "Kept $currentTag and removed all older releases and tags."
+          Write-Host "Kept only release and tag $currentTag."
