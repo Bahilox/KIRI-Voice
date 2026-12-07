@@ -150,7 +150,7 @@
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <Border Grid.Column="0" Width="36" Height="36" CornerRadius="18" ClipToBounds="True" Background="#704080" VerticalAlignment="Center">
-                            <Image x:Name="ProfileAvatarImage" Stretch="UniformToFill"/>
+                            <Image x:Name="ProfileAvatarImage" Stretch="UniformToFill" Clip="M18,0 A18,18 0 1 1 17.99,0 Z"/>
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,4,0">
                             <TextBlock x:Name="ProfileNameText" Text="Пользователь" FontSize="12" FontWeight="SemiBold"
