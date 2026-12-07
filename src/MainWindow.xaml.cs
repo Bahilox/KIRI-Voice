@@ -107,6 +107,8 @@ public partial class MainWindow : Window
     private DispatcherTimer? _screenStreamCleanupTimer;
     private string _selectedScreenParticipantId = "";
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
+    private DispatcherTimer? _aloneRoomTimer;
+    private DateTime? _aloneRoomSinceUtc;
     private readonly HashSet<string> _speakingParticipants = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Border> _participantAvatarBorders = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, byte[]> _participantAvatarBytes = new(StringComparer.OrdinalIgnoreCase);
@@ -778,6 +780,7 @@ rmdir /S /Q "{tempRoot}"
                 RoomIdBox.Text = "";
                 RefreshParticipants();
                 SetChatInputEnabled(!string.IsNullOrWhiteSpace(_activeConversationId));
+                UpdateAloneRoomTimer();
             });
             StartHostQualityMonitor();
             _ = ReceiveRelayMessagesAsync(socket);
@@ -943,6 +946,7 @@ rmdir /S /Q "{tempRoot}"
                         UpdateRoomChatConversation();
                         RefreshParticipants();
                         SetChatInputEnabled(!string.IsNullOrWhiteSpace(_activeConversationId));
+                        UpdateAloneRoomTimer();
                         PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
                         PeerDetailsText.Text = "Устанавливаем прямые WebRTC-соединения...";
                         ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
@@ -1056,6 +1060,7 @@ rmdir /S /Q "{tempRoot}"
                         UpdateRoomChatConversation();
                         RefreshParticipants();
                         SetChatInputEnabled(!string.IsNullOrWhiteSpace(_activeConversationId));
+                        UpdateAloneRoomTimer();
                         ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
                         PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
                         PeerDetailsText.Text = "Новый участник подключился. Он инициирует прямое соединение.";
@@ -1082,6 +1087,7 @@ rmdir /S /Q "{tempRoot}"
                         SetParticipantSpeaking(text[6..], false);
                         RefreshParticipants();
                         SetChatInputEnabled(!string.IsNullOrWhiteSpace(_activeConversationId));
+                        UpdateAloneRoomTimer();
                         ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
                         PeerNameText.Text = $"Комната: {RoomIdBox.Text.Trim()}";
                         PeerDetailsText.Text = "Другой участник отключился.";
@@ -1100,6 +1106,8 @@ rmdir /S /Q "{tempRoot}"
             {
                 _hostPingTimer?.Stop();
                 _hostPingTimer = null;
+                _aloneRoomTimer?.Stop();
+                _aloneRoomSinceUtc = null;
                 _currentRoomHostId = "";
                 _relaySocket = null;
                 Dispatcher.Invoke(() =>
@@ -1123,6 +1131,51 @@ rmdir /S /Q "{tempRoot}"
         }
     }
 
+    private void UpdateAloneRoomTimer()
+    {
+        if (_relaySocket?.State != WebSocketState.Open)
+        {
+            _aloneRoomSinceUtc = null;
+            _aloneRoomTimer?.Stop();
+            return;
+        }
+
+        if (_roomParticipants.Count > 1)
+        {
+            _aloneRoomSinceUtc = null;
+            return;
+        }
+
+        _aloneRoomSinceUtc ??= DateTime.UtcNow;
+        if (_aloneRoomTimer != null) return;
+
+        _aloneRoomTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        _aloneRoomTimer.Tick += (_, _) =>
+        {
+            if (_relaySocket?.State != WebSocketState.Open)
+            {
+                _aloneRoomTimer?.Stop();
+                _aloneRoomSinceUtc = null;
+                return;
+            }
+
+            if (_roomParticipants.Count > 1)
+            {
+                _aloneRoomSinceUtc = null;
+                return;
+            }
+
+            if (_aloneRoomSinceUtc is DateTime since &&
+                DateTime.UtcNow - since >= TimeSpan.FromMinutes(15))
+            {
+                _aloneRoomTimer?.Stop();
+                _aloneRoomSinceUtc = null;
+                StatusText.Text = "Вы находились в комнате одни более 15 минут. Комната отключена автоматически.";
+                DisconnectButton_Click(this, new RoutedEventArgs());
+            }
+        };
+        _aloneRoomTimer.Start();
+    }
     private void StartHostQualityMonitor()
     {
         _hostPingTimer?.Stop();
@@ -1222,6 +1275,10 @@ rmdir /S /Q "{tempRoot}"
         if (_webrtc != null) { await _webrtc.DisposeAsync(); _webrtc = null; }
         _hostPingTimer?.Stop();
         _hostPingTimer = null;
+        _aloneRoomTimer?.Stop();
+        _aloneRoomSinceUtc = null;
+                _aloneRoomTimer?.Stop();
+                _aloneRoomSinceUtc = null;
         _currentRoomHostId = "";
         _microphoneEnabled = false;
         _isDeafened = false;

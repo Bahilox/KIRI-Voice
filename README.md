@@ -1,6 +1,6 @@
 # KIRI Voice
 
-**Current development version: 5.9.13**
+**Current development version: 5.9.14**
 
 KIRI Voice is a Windows voice-chat client and a relay server, developed in one repository.
 
@@ -26,6 +26,7 @@ Pushes to main build a Windows x64 self-contained ZIP and publish a GitHub Relea
 - Persistent one-to-one and group text chats work independently of voice calls; histories are stored locally on each computer.
 - Participant profiles and avatars; avatars are synchronized to users joining an active room.
 - Friend names always come from each person's own profile; local renaming of another person is not available. Profile-name changes update saved friend cards and chat labels.
+- Automatically disconnect a voice room after 15 minutes when only one participant remains; the countdown resets when another participant joins.
 - Per-participant playback gain from 0% to 300%.
 - Screen/window sharing through WebRTC DataChannels, with local preview cards.
 - Optional system-audio loopback sharing through a WebRTC DataChannel.
@@ -38,7 +39,7 @@ Pushes to main build a Windows x64 self-contained ZIP and publish a GitHub Relea
 - The screen picker previews windows and displays, but capture quality and frame rate depend on the host PC and network.
 - Do not use for sensitive/private conversations until authentication, room access control, and abuse protection are added.
 
-## Text chats and files (5.9.13)
+## Text chats and files (5.9.14)
 - Open the Чат button beside any friend to start or continue a direct conversation without joining a voice call.
 - Group conversations are available for groups of three or more participants from a voice room and remain in the group-chat list after the call ends.
 - Each computer saves its own chat history as JSONL files in Downloads/Chats. Direct and group chat histories remain available after restarting KIRI Voice.
