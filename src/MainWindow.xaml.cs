@@ -78,6 +78,8 @@ public partial class MainWindow : Window
     private ClientWebSocket? _relaySocket;
     private ClientWebSocket? _presenceSocket;
     private readonly SemaphoreSlim _presenceSendLock = new(1, 1);
+    private readonly SemaphoreSlim _presenceConnectLock = new(1, 1);
+    private DispatcherTimer? _presenceReconnectTimer;
     private string _friendCode = "";
     private string? _availableUpdateVersion;
     private string? _availableUpdateUrl;
@@ -171,10 +173,17 @@ public partial class MainWindow : Window
         SetVoiceUiVisibility(false);
         RefreshFriends();
         InitializeChatUi();
+        _presenceReconnectTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        _presenceReconnectTimer.Tick += async (_, _) =>
+        {
+            if (_presenceSocket?.State != WebSocketState.Open)
+                await ConnectPresenceAsync();
+        };
         Loaded += async (_, _) =>
         {
-            await CheckForUpdatesAsync();
             await ConnectPresenceAsync();
+            _presenceReconnectTimer.Start();
+            await CheckForUpdatesAsync();
         };
     }
 
@@ -1502,16 +1511,26 @@ rmdir /S /Q "{tempRoot}"
 
     private async Task ConnectPresenceAsync()
     {
-        if (_presenceSocket?.State == WebSocketState.Open) return;
+        await _presenceConnectLock.WaitAsync();
+        ClientWebSocket? socket = null;
         try
         {
+            if (_presenceSocket?.State == WebSocketState.Open) return;
+            if (_presenceSocket != null)
+            {
+                try { _presenceSocket.Abort(); } catch { }
+                _presenceSocket.Dispose();
+                _presenceSocket = null;
+            }
+
             var address = RelayAddressBox.Text.Trim().TrimEnd('/');
             if (!Uri.TryCreate(address, UriKind.Absolute, out var baseUri)) return;
             var builder = new UriBuilder(baseUri) { Path = "/presence/" + Uri.EscapeDataString(_friendCode) };
-            var socket = new ClientWebSocket();
+            socket = new ClientWebSocket();
+            socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+            _presenceSocket = socket;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
-            _presenceSocket = socket;
             _ = ReceivePresenceMessagesAsync(socket);
             await SendPresenceTextAsync("PROFILE|" + _profileName.Replace("|", ""));
             foreach (var friend in _friends)
@@ -1522,13 +1541,19 @@ rmdir /S /Q "{tempRoot}"
         }
         catch (Exception ex)
         {
+            if (ReferenceEquals(_presenceSocket, socket))
+                _presenceSocket = null;
+            try { socket?.Abort(); socket?.Dispose(); } catch { }
             NetworkStatusText.Text = "● Нет связи с сервером";
             NetworkStatusText.Foreground = Brushes.Orange;
             ProfileStatusText.Text = "Сообщения и звонки недоступны";
             StatusText.Text = "Не удалось подключить список друзей: " + ex.Message;
         }
+        finally
+        {
+            _presenceConnectLock.Release();
+        }
     }
-
     private async Task ReceivePresenceMessagesAsync(ClientWebSocket socket)
     {
         var buffer = new byte[16 * 1024];
