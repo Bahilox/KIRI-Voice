@@ -1387,12 +1387,26 @@ rmdir /S /Q "{tempRoot}"
             if (_screenViewerWindow == null)
             {
                 _screenViewerImage = new Image { Stretch = Stretch.Uniform };
+                var screenVolumeLabel = new TextBlock { Text = "Звук демонстрации: 100%", Foreground = Brushes.White, Margin = new Thickness(12, 8, 12, 0) };
+                var screenVolume = new Slider { Minimum = 0, Maximum = 300, Value = _webrtc?.GetRemoteSystemAudioVolume(participantId) ?? 100, Margin = new Thickness(12, 0, 12, 10), TickFrequency = 10 };
+                screenVolume.ValueChanged += (_, args) =>
+                {
+                    var value = (int)Math.Round(args.NewValue);
+                    _webrtc?.SetRemoteSystemAudioVolume(participantId, value);
+                    screenVolumeLabel.Text = "Звук демонстрации: " + value + "%";
+                };
+                var screenViewerLayout = new DockPanel();
+                DockPanel.SetDock(screenVolumeLabel, Dock.Top);
+                DockPanel.SetDock(screenVolume, Dock.Bottom);
+                screenViewerLayout.Children.Add(screenVolumeLabel);
+                screenViewerLayout.Children.Add(screenVolume);
+                screenViewerLayout.Children.Add(_screenViewerImage);
                 _screenViewerWindow = new Window
                 {
                     Title = "Демонстрация экрана",
                     Width = 900, Height = 560, MinWidth = 480, MinHeight = 300,
                     Owner = this, Background = new SolidColorBrush(Color.FromRgb(12, 13, 16)),
-                    Content = _screenViewerImage
+                    Content = screenViewerLayout
                 };
                 _screenViewerWindow.Closed += (_, _) => { _screenViewerWindow = null; _screenViewerImage = null; };
                 _screenViewerWindow.Show();
