@@ -216,7 +216,7 @@
                         <TextBlock x:Name="ChatRoomNameText" Text="Сообщения комнаты" Foreground="#BFC1C8" FontSize="11"/>
                     </StackPanel>
                 </Border>
-                <Grid Grid.Row="1" Margin="12,8,12,10">
+                <Grid Grid.Row="1" Margin="12,8,12,10" Background="Transparent" AllowDrop="True" PreviewDragEnter="ChatAttachment_DragOver" PreviewDragOver="ChatAttachment_DragOver" PreviewDrop="ChatAttachment_Drop">
                     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <ScrollViewer x:Name="ChatScrollViewer" Grid.Row="0" VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="ChatMessagesPanel"/>
@@ -242,7 +242,7 @@
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock x:Name="StatusText" Text="Добавь друга или подключись по кодовому слову." Foreground="#A1A6B3" FontSize="10" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.2" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.3" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
         </Grid>
