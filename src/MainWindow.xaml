@@ -144,7 +144,11 @@
                     </Grid>
                 </StackPanel>
                 <ScrollViewer Grid.Row="2" Margin="18,0,18,12" VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="FriendsPanel"/>
+                    <StackPanel>
+                        <StackPanel x:Name="FriendsPanel"/>
+                        <TextBlock Text="ГРУППОВЫЕ ЧАТЫ" Foreground="#B69DBE" FontSize="10" FontWeight="Bold" Margin="0,14,0,7"/>
+                        <StackPanel x:Name="GroupChatsPanel"/>
+                    </StackPanel>
                 </ScrollViewer>
                 <Border Grid.Row="3" Background="#342440" BorderBrush="#3A3C45" BorderThickness="0,1,0,0" Padding="12">
                     <Grid>
@@ -250,9 +254,9 @@
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <Border Grid.Row="0" BorderBrush="#493453" BorderThickness="0,0,0,1" Padding="16,11">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="ТЕКСТОВЫЙ ЧАТ" FontSize="10" FontWeight="Bold" Foreground="#B69DBE"/>
+                        <TextBlock Text="ПЕРЕПИСКА" FontSize="10" FontWeight="Bold" Foreground="#B69DBE"/>
                         <TextBlock Text="  ·  " Foreground="#666873"/>
-                        <TextBlock x:Name="ChatRoomNameText" Text="Сообщения комнаты" Foreground="#E3D5E9" FontSize="11"/>
+                        <TextBlock x:Name="ChatRoomNameText" Text="Выбери друга" Foreground="#E3D5E9" FontSize="11"/>
                     </StackPanel>
                 </Border>
                 <Grid Grid.Row="1" Margin="12,8,12,10" Background="Transparent" AllowDrop="True" PreviewDragEnter="ChatAttachment_DragOver" PreviewDragOver="ChatAttachment_DragOver" PreviewDrop="ChatAttachment_Drop">

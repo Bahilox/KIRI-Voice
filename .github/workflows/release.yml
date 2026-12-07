@@ -1,4 +1,4 @@
-﻿name: Build and publish KIRI Voice release
+name: Build and publish KIRI Voice release
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
           Allow the app through Windows Firewall for private networks if prompted.
 
           INTERNET VOICE CHAT
-          Connect both computers to the same Render signaling URL and enter the same room phrase. WebRTC is used for direct audio and screen sharing when available; the room relay automatically carries voice or screen frames when a direct path cannot be established. Chat sends only file cards and metadata. File contents transfer directly over WebRTC P2P only after the recipient clicks Download; Render does not relay file bytes. If a direct P2P path cannot be established, the file is not sent. Paste screenshots with Ctrl+V after using Win+Shift+S.
+          Connect both computers to the same Render signaling URL and enter the same room phrase. WebRTC is used for direct audio and screen sharing when available; the room relay automatically carries voice or screen frames when a direct path cannot be established. Direct and group text chats work without a voice call. Text messages are relayed through the Render presence connection only while recipients are online; each computer saves its own history under Downloads/Chats, and the relay does not store chat history. Offline messages are not queued. File contents transfer directly over WebRTC P2P only after the recipient clicks Download; Render does not relay file bytes. If a direct P2P path cannot be established, the file is not sent. Paste screenshots with Ctrl+V after using Win+Shift+S.
           "@ | Set-Content -Path "publish/ИНСТРУКЦИЯ.txt" -Encoding UTF8
           Compress-Archive -Path "publish/*" -DestinationPath $zip -CompressionLevel Optimal
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -70,7 +70,7 @@ jobs:
             enabled = $true
             channel = "stable"
             version = $version
-            releaseNotes = "KIRI Voice " + $version + ": русские и Unicode-никнеймы; аватары и публичные имена синхронизируются между всеми участниками, включая позднее подключение через старые relay; аватары сохраняются у друзей; личные имена друзей не перезаписываются и отображаются в звонках, чате и карточках; размер аватаров совместим с лимитом старых relay."
+            releaseNotes = "KIRI Voice " + $version + ": постоянные личные и групповые текстовые чаты без голосового звонка; локальная история в Downloads/Chats; прямые и групповые сообщения через presence relay; файлы по-прежнему передаются напрямую P2P; русские и Unicode-никнеймы; синхронизация аватаров и публичных имён."
             downloadUrl = $download
             sha256 = $hash
             publishedAt = (Get-Date).ToUniversalTime().ToString("o")
@@ -83,6 +83,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: KIRI Voice ${{ steps.version.outputs.version }}
           body: |
+            - Friend names are controlled by each person's own profile; local renaming of friends is removed.
             KIRI Voice ${{ steps.version.outputs.version }}
 
             - Исправлена передача голоса: если прямой WebRTC-аудиоканал недоступен, используется резервная передача через комнату.
@@ -91,6 +92,9 @@ jobs:
             - Если прямое P2P-соединение невозможно, файл не отправляется через Render.
             - Исправлена вставка скриншотов через Ctrl+V после Win+Shift+S; отдельная кнопка скриншота убрана.
             - Добавлена поддержка русских никнеймов и Unicode-символов.
+            - Добавлены постоянные личные и групповые текстовые чаты, работающие независимо от голосового звонка.
+            - История переписки сохраняется локально на каждом компьютере в Downloads/Chats; Render пересылает сообщения, но не хранит историю.
+            - Файлы по-прежнему передаются напрямую через WebRTC P2P; голосовые звонки для переписки не нужны.
             - Аватары и публичные имена синхронизируются между всеми участниками звонка, в том числе при позднем подключении.
             - Аватары друзей сохраняются и отображаются во вкладке «Друзья».
             - Личные имена друзей можно менять; они сохраняются отдельно от публичного никнейма и отображаются в звонках, чате и карточках.

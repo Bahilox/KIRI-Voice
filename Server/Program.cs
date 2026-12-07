@@ -1,5 +1,6 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -9,16 +10,17 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapGet("/", () => Results.Json(new
 {
     name = "KIRI Voice Relay",
-    version = "5.9.11",
+    version = "5.9.13",
     status = "online",
     protocol = "WebSocket",
     authentication = "room phrase hash + private friend code",
     maxParticipantsPerRoom = 5,
-    features = new[] { "room-signaling", "p2p-file-transfer", "voice-relay-fallback", "screen-share-relay-fallback" }
+    features = new[] { "room-signaling", "p2p-file-transfer", "voice-relay-fallback", "screen-share-relay-fallback", "persistent-local-chat", "direct-and-group-messaging" }
 }));
 
 const int MaxParticipantsPerRoom = 5;
 var onlineUsers = new ConcurrentDictionary<string, Peer>();
+var presenceWatchers = new ConcurrentDictionary<string, ConcurrentDictionary<string, byte>>();
 
 app.Map("/presence/{userId}", async (HttpContext context, string userId) =>
 {
@@ -36,7 +38,7 @@ app.Map("/presence/{userId}", async (HttpContext context, string userId) =>
     }
 
     await SendTextAsync(peer, $"READY|{userId}", context.RequestAborted);
-    var buffer = new byte[8 * 1024];
+    var buffer = new byte[16 * 1024];
     try
     {
         while (socket.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
@@ -47,9 +49,9 @@ app.Map("/presence/{userId}", async (HttpContext context, string userId) =>
             {
                 result = await socket.ReceiveAsync(buffer, context.RequestAborted);
                 if (result.MessageType == WebSocketMessageType.Close) break;
-                if (message.Length + result.Count > 8 * 1024)
+                if (message.Length + result.Count > 24 * 1024)
                 {
-                    await socket.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Message limit is 8 KB.", CancellationToken.None);
+                    await socket.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Message limit is 24 KB.", CancellationToken.None);
                     return Results.Empty;
                 }
                 message.Write(buffer, 0, result.Count);
@@ -58,6 +60,79 @@ app.Map("/presence/{userId}", async (HttpContext context, string userId) =>
             if (result.MessageType == WebSocketMessageType.Close) break;
             if (result.MessageType != WebSocketMessageType.Text) continue;
             var text = Encoding.UTF8.GetString(message.ToArray());
+            if (text.StartsWith("PROFILE|", StringComparison.Ordinal))
+            {
+                var profileName = text[8..].Trim().Normalize(NormalizationForm.FormC);
+                if (profileName.Length is 0 or > 32 || profileName.Any(c => char.IsControl(c) || c == '|'))
+                    continue;
+
+                peer.ProfileName = profileName;
+                if (presenceWatchers.TryGetValue(userId, out var watchers))
+                {
+                    foreach (var watcherId in watchers.Keys)
+                    {
+                        if (onlineUsers.TryGetValue(watcherId, out var watcher))
+                            await SendTextAsync(watcher, $"PROFILE|{userId}|{profileName}", context.RequestAborted);
+                    }
+                }
+                continue;
+            }
+
+            if (text.StartsWith("WATCH|", StringComparison.Ordinal))
+            {
+                var watchedId = text[6..].Trim();
+                if (!IsFriendCode(watchedId) || watchedId == userId)
+                    continue;
+
+                var watchers = presenceWatchers.GetOrAdd(watchedId, _ => new ConcurrentDictionary<string, byte>());
+                watchers[userId] = 0;
+                if (onlineUsers.TryGetValue(watchedId, out var watchedPeer) && !string.IsNullOrWhiteSpace(watchedPeer.ProfileName))
+                    await SendTextAsync(peer, $"PROFILE|{watchedId}|{watchedPeer.ProfileName}", context.RequestAborted);
+                continue;
+            }
+
+            if (text.StartsWith("DM|", StringComparison.Ordinal))
+            {
+                var dmParts = text.Split('|', 3);
+                if (dmParts.Length != 3 || !IsFriendCode(dmParts[1]) || dmParts[1] == userId ||
+                    dmParts[2].Length is 0 or > 24000)
+                    continue;
+
+                if (onlineUsers.TryGetValue(dmParts[1], out var recipient) && recipient.Socket.State == WebSocketState.Open)
+                    await SendTextAsync(recipient, $"DM|{userId}|{dmParts[2]}", context.RequestAborted);
+                else
+                    await SendTextAsync(peer, $"DM_OFFLINE|{dmParts[1]}", context.RequestAborted);
+                continue;
+            }
+
+            if (text.StartsWith("GDM|", StringComparison.Ordinal))
+            {
+                var groupParts = text.Split('|', 4);
+                if (groupParts.Length != 4 || !IsRoomHash(groupParts[1]) || groupParts[3].Length is 0 or > 24000)
+                    continue;
+
+                var rawTargets = groupParts[2].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var targets = rawTargets.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (targets.Length is < 2 or > MaxParticipantsPerRoom - 1 ||
+                    targets.Length != rawTargets.Length ||
+                    targets.Any(id => !IsFriendCode(id) || id == userId) ||
+                    !string.Equals(GetGroupConversationHash(targets.Append(userId)), groupParts[1], StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var offline = new List<string>();
+                foreach (var recipientId in targets)
+                {
+                    if (onlineUsers.TryGetValue(recipientId, out var recipient) && recipient.Socket.State == WebSocketState.Open)
+                        await SendTextAsync(recipient, $"GDM|{userId}|{groupParts[1]}|{groupParts[3]}", context.RequestAborted);
+                    else
+                        offline.Add(recipientId);
+                }
+
+                if (offline.Count > 0)
+                    await SendTextAsync(peer, $"GDM_OFFLINE|{groupParts[1]}|{string.Join(",", offline)}", context.RequestAborted);
+                continue;
+            }
+
             if (!text.StartsWith("CALL|", StringComparison.Ordinal)) continue;
 
             var parts = text.Split('|', 4);
@@ -78,6 +153,12 @@ app.Map("/presence/{userId}", async (HttpContext context, string userId) =>
     {
         if (onlineUsers.TryGetValue(userId, out var current) && ReferenceEquals(current, peer))
             onlineUsers.TryRemove(userId, out _);
+        foreach (var entry in presenceWatchers)
+        {
+            entry.Value.TryRemove(userId, out _);
+            if (entry.Value.IsEmpty)
+                presenceWatchers.TryRemove(entry.Key, out _);
+        }
         peer.Dispose();
     }
     return Results.Empty;
@@ -330,6 +411,16 @@ static Task BroadcastHostAsync(ConcurrentDictionary<string, Peer> room, RoomHost
 
 static Task SendTextAsync(Peer peer, string text, CancellationToken token) =>
     peer.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, token);
+
+static string GetGroupConversationHash(IEnumerable<string> participantIds)
+{
+    var ids = participantIds
+        .Select(x => x.Trim().ToLowerInvariant())
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .OrderBy(x => x, StringComparer.Ordinal)
+        .ToArray();
+    return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", ids)))).ToLowerInvariant();
+}
 
 static bool IsRoomHash(string value) =>
     value.Length == 64 && value.All(Uri.IsHexDigit);

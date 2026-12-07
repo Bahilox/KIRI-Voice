@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
@@ -269,9 +269,23 @@ public partial class MainWindow
         var message = ChatInputBox.Text.Trim();
         var files = _pendingAttachments.ToArray();
         if (message.Length == 0 && files.Length == 0) return;
-        var socket = _relaySocket;
-        if (socket?.State != WebSocketState.Open) { StatusText.Text = "Сначала подключись к комнате."; return; }
         if (message.Length > 4000) { StatusText.Text = "Максимум 4000 символов в сообщении."; return; }
+
+        if (files.Length > 0 &&
+            (_relaySocket?.State != WebSocketState.Open ||
+             string.IsNullOrWhiteSpace(_roomConversationId) ||
+             !string.Equals(_activeConversationId, _roomConversationId, StringComparison.OrdinalIgnoreCase)))
+        {
+            StatusText.Text = "Файлы можно отправлять только в чате текущего голосового звонка.";
+            return;
+        }
+
+        if (message.Length > 0 && string.IsNullOrWhiteSpace(_activeConversationId))
+        {
+            StatusText.Text = "Сначала выбери друга или групповой чат.";
+            return;
+        }
+
         _sendingMessage = true;
         RefreshAttachmentPreviews();
         SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = false;
@@ -279,10 +293,10 @@ public partial class MainWindow
         {
             if (message.Length > 0)
             {
-                await SendRoomTextAsync("CHAT|" + message);
-                AddChatMessage(_profileName, message);
+                await SendCurrentChatMessageAsync(message);
                 ChatInputBox.Clear();
             }
+
             foreach (var file in files)
             {
                 await SendFileOfferAsync(file);
@@ -296,7 +310,7 @@ public partial class MainWindow
         {
             _sendingMessage = false;
             RefreshAttachmentPreviews();
-            SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = true;
+            SetChatInputEnabled(!string.IsNullOrWhiteSpace(_activeConversationId));
         }
     }
 

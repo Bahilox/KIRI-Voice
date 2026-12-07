@@ -48,3 +48,29 @@ try { diskStore.Receive("alice", Wire(new("chunk", id, Data: "AA=="))); throw ne
 try { diskStore.Receive("bob", Wire(new("begin", id, "full.bin", 1))); throw new Exception("accepted full disk"); } catch (IOException) { }
 Check(!Directory.EnumerateFiles(AttachmentStore.DownloadDirectory).Any(), "disk-full cleanup");
 Console.WriteLine("PASS: 50 GB metadata accepted, concurrent reservations, disk full before/during download, cleanup");
+
+var chatDirectory = Path.Combine(Path.GetTempPath(), "KIRI-Chat-Tests-" + Guid.NewGuid().ToString("N"));
+var firstUser = new string('a', 32);
+var secondUser = new string('b', 32);
+var thirdUser = new string('c', 32);
+var directId = ChatHistoryStore.GetDirectConversationId(firstUser, secondUser);
+Check(directId == ChatHistoryStore.GetDirectConversationId(secondUser, firstUser), "direct chat ID is symmetric");
+var directMessage = new ChatHistoryMessage(Guid.NewGuid().ToString("N"), directId, firstUser, "Alice", "Привет, друг 🐈", DateTime.UtcNow);
+var chatStore = new ChatHistoryStore(chatDirectory);
+chatStore.Append(directMessage);
+chatStore.Append(directMessage);
+Check(chatStore.Load(directId).Count == 1, "duplicate direct message is ignored");
+var reopenedChatStore = new ChatHistoryStore(chatDirectory);
+Check(reopenedChatStore.Load(directId).Single().Text == directMessage.Text, "direct chat persists after store restart");
+
+var participants = new[] { firstUser, secondUser, thirdUser };
+var groupId = ChatHistoryStore.GetGroupConversationId(participants);
+Check(groupId == ChatHistoryStore.GetGroupConversationId(participants.Reverse()), "group chat ID is stable regardless of participant order");
+chatStore.SaveGroupMetadata(groupId, participants, new[] { "Alice", "Bob", "Charlie" });
+var groupMessage = new ChatHistoryMessage(Guid.NewGuid().ToString("N"), groupId, secondUser, "Bob", "Сообщение группы", DateTime.UtcNow);
+chatStore.Append(groupMessage);
+var groupStoreAfterRestart = new ChatHistoryStore(chatDirectory);
+Check(groupStoreAfterRestart.Load(groupId).Single().Text == groupMessage.Text, "group chat persists after store restart");
+Check(groupStoreAfterRestart.LoadGroups().Single().ParticipantIds.Length == 3, "group chat participants persist");
+Directory.Delete(chatDirectory, true);
+Console.WriteLine("PASS: direct/group chat IDs, local persistence, duplicate suppression, participant metadata");
