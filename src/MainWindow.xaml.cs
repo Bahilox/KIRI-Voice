@@ -15,12 +15,56 @@ using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using NAudio.Wave;
 using System.Windows.Threading;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
+using System.Windows.Input;
 
 namespace KiriVoice;
 
 public partial class MainWindow : Window
 {
     private const int Port = 5050;
+    private const int WmHotkey = 0x0312;
+    private const int HotkeyMicrophoneId = 5101;
+    private const int HotkeyDeafenId = 5102;
+    private const int HotkeyScreenShareId = 5103;
+    private const uint HotkeyModAlt = 0x0001;
+    private const uint HotkeyModControl = 0x0002;
+    private const uint HotkeyModShift = 0x0004;
+    private const uint HotkeyModWindows = 0x0008;
+    private const uint HotkeyModNoRepeat = 0x4000;
+
+    private sealed class HotkeyGesture
+    {
+        public uint Modifiers { get; set; }
+        public uint VirtualKey { get; set; }
+
+        public HotkeyGesture() { }
+
+        public HotkeyGesture(uint modifiers, uint virtualKey)
+        {
+            Modifiers = modifiers;
+            VirtualKey = virtualKey;
+        }
+
+        public HotkeyGesture Clone() => new(Modifiers, VirtualKey);
+    }
+
+    private sealed class HotkeySettings
+    {
+        public HotkeyGesture Microphone { get; set; } = new(HotkeyModControl | HotkeyModShift, 0x51);
+        public HotkeyGesture Deafen { get; set; } = new(HotkeyModControl | HotkeyModShift, 0x57);
+        public HotkeyGesture ScreenShare { get; set; } = new(HotkeyModControl | HotkeyModShift, 0x53);
+
+        public HotkeySettings() { }
+
+        public HotkeySettings Clone() => new()
+        {
+            Microphone = Microphone.Clone(),
+            Deafen = Deafen.Clone(),
+            ScreenShare = ScreenShare.Clone()
+        };
+    }
     private TcpListener? _listener;
     private TcpClient? _client;
     private StreamWriter? _writer;
@@ -41,6 +85,8 @@ public partial class MainWindow : Window
     private readonly SemaphoreSlim _relaySendLock = new(1, 1);
     private bool _microphoneEnabled;
     private bool _isDeafened;
+    private HotkeySettings _hotkeySettings = new();
+    private HwndSource? _hotkeySource;
     private int _selectedInputDeviceIndex = -1;
     private int _selectedOutputDeviceIndex = -1;
     private bool _loadingAudioDevices;
@@ -65,10 +111,12 @@ public partial class MainWindow : Window
     private static string InputDeviceFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "microphone-device.txt");
     private static string OutputDeviceFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "speaker-device.txt");
     private static string AvatarFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "avatar.jpg");
+    private static string HotkeySettingsFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "hotkeys.json");
 
     public MainWindow()
     {
         InitializeComponent();
+        _hotkeySettings = LoadHotkeySettings();
         _profileName = LoadProfileName();
         _friendCode = LoadOrCreateFriendCode();
         _selectedInputDeviceIndex = LoadInputDeviceIndex();
@@ -92,6 +140,195 @@ public partial class MainWindow : Window
     }
 
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        var handle = new WindowInteropHelper(this).Handle;
+        _hotkeySource = HwndSource.FromHwnd(handle);
+        _hotkeySource?.AddHook(HotkeyWindowProc);
+        ApplyGlobalHotkeys();
+    }
+
+    private IntPtr HotkeyWindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message != WmHotkey) return IntPtr.Zero;
+
+        var hotkeyId = wParam.ToInt32();
+        handled = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            switch (hotkeyId)
+            {
+                case HotkeyMicrophoneId:
+                    MicrophoneButton_Click(this, new RoutedEventArgs());
+                    break;
+                case HotkeyDeafenId:
+                    DeafenButton_Click(this, new RoutedEventArgs());
+                    break;
+                case HotkeyScreenShareId:
+                    ScreenShareButton_Click(this, new RoutedEventArgs());
+                    break;
+            }
+        }));
+        return IntPtr.Zero;
+    }
+
+    private static HotkeySettings LoadHotkeySettings()
+    {
+        var defaults = new HotkeySettings();
+        try
+        {
+            if (!File.Exists(HotkeySettingsFilePath)) return defaults;
+            var settings = JsonSerializer.Deserialize<HotkeySettings>(File.ReadAllText(HotkeySettingsFilePath));
+            if (settings == null ||
+                settings.Microphone == null || settings.Deafen == null || settings.ScreenShare == null ||
+                !IsValidHotkey(settings.Microphone) || !IsValidHotkey(settings.Deafen) ||
+                !IsValidHotkey(settings.ScreenShare) || !HotkeySettingsAreUnique(settings))
+                return defaults;
+            return settings;
+        }
+        catch
+        {
+            return defaults;
+        }
+    }
+
+    private static bool IsValidHotkey(HotkeyGesture gesture)
+    {
+        const uint allowedModifiers = HotkeyModAlt | HotkeyModControl | HotkeyModShift | HotkeyModWindows;
+        return gesture.VirtualKey != 0 &&
+            (gesture.Modifiers & allowedModifiers) != 0 &&
+            (gesture.Modifiers & ~allowedModifiers) == 0;
+    }
+
+    private static bool HotkeySettingsAreUnique(HotkeySettings settings)
+    {
+        var gestures = new[] { settings.Microphone, settings.Deafen, settings.ScreenShare };
+        return gestures.Select(x => (x.Modifiers, x.VirtualKey)).Distinct().Count() == gestures.Length;
+    }
+
+    private static void SaveHotkeySettings(HotkeySettings settings)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(HotkeySettingsFilePath)!);
+        File.WriteAllText(HotkeySettingsFilePath,
+            JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+    }
+
+    private static HotkeyGesture GetHotkey(HotkeySettings settings, string action) => action switch
+    {
+        "Microphone" => settings.Microphone,
+        "Deafen" => settings.Deafen,
+        "ScreenShare" => settings.ScreenShare,
+        _ => throw new ArgumentOutOfRangeException(nameof(action))
+    };
+
+    private static void SetHotkey(HotkeySettings settings, string action, HotkeyGesture gesture)
+    {
+        switch (action)
+        {
+            case "Microphone": settings.Microphone = gesture; break;
+            case "Deafen": settings.Deafen = gesture; break;
+            case "ScreenShare": settings.ScreenShare = gesture; break;
+            default: throw new ArgumentOutOfRangeException(nameof(action));
+        }
+    }
+
+    private static string GetHotkeyActionName(string action) => action switch
+    {
+        "Microphone" => "Микрофон",
+        "Deafen" => "Наушники",
+        "ScreenShare" => "Демонстрация экрана",
+        _ => action
+    };
+
+    private static string FormatHotkey(HotkeyGesture gesture)
+    {
+        var parts = new List<string>();
+        if ((gesture.Modifiers & HotkeyModControl) != 0) parts.Add("Ctrl");
+        if ((gesture.Modifiers & HotkeyModShift) != 0) parts.Add("Shift");
+        if ((gesture.Modifiers & HotkeyModAlt) != 0) parts.Add("Alt");
+        if ((gesture.Modifiers & HotkeyModWindows) != 0) parts.Add("Win");
+
+        var key = KeyInterop.KeyFromVirtualKey((int)gesture.VirtualKey);
+        var keyCode = (int)key;
+        if (keyCode >= (int)Key.D0 && keyCode <= (int)Key.D9)
+            parts.Add((keyCode - (int)Key.D0).ToString());
+        else if (keyCode >= (int)Key.NumPad0 && keyCode <= (int)Key.NumPad9)
+            parts.Add("Num " + (keyCode - (int)Key.NumPad0));
+        else
+            parts.Add(key == Key.None ? $"Key {gesture.VirtualKey:X2}" : key.ToString());
+
+        return string.Join(" + ", parts);
+    }
+
+    private static bool IsModifierKey(Key key) => key is
+        Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or
+        Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin;
+
+    private static uint GetHotkeyModifiers(ModifierKeys modifiers)
+    {
+        uint result = 0;
+        if ((modifiers & ModifierKeys.Control) != 0) result |= HotkeyModControl;
+        if ((modifiers & ModifierKeys.Shift) != 0) result |= HotkeyModShift;
+        if ((modifiers & ModifierKeys.Alt) != 0) result |= HotkeyModAlt;
+        if ((modifiers & ModifierKeys.Windows) != 0) result |= HotkeyModWindows;
+        return result;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint virtualKey);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    private void UnregisterGlobalHotkeys()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero) return;
+        UnregisterHotKey(handle, HotkeyMicrophoneId);
+        UnregisterHotKey(handle, HotkeyDeafenId);
+        UnregisterHotKey(handle, HotkeyScreenShareId);
+    }
+
+    private bool TryRegisterHotkeys(HotkeySettings settings, out string error)
+    {
+        error = "";
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero)
+        {
+            error = "Не удалось получить окно для регистрации горячих клавиш.";
+            return false;
+        }
+
+        UnregisterGlobalHotkeys();
+        var entries = new (int Id, string Name, HotkeyGesture Gesture)[]
+        {
+            (HotkeyMicrophoneId, "Микрофон", settings.Microphone),
+            (HotkeyDeafenId, "Наушники", settings.Deafen),
+            (HotkeyScreenShareId, "Демонстрация экрана", settings.ScreenShare)
+        };
+
+        foreach (var entry in entries)
+        {
+            if (RegisterHotKey(handle, entry.Id, entry.Gesture.Modifiers | HotkeyModNoRepeat, entry.Gesture.VirtualKey))
+                continue;
+
+            var code = Marshal.GetLastWin32Error();
+            UnregisterGlobalHotkeys();
+            error = $"Не удалось назначить {FormatHotkey(entry.Gesture)} для действия «{entry.Name}»: комбинация уже занята другой программой (код {code}). Выбери другую комбинацию.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private void ApplyGlobalHotkeys()
+    {
+        if (!TryRegisterHotkeys(_hotkeySettings, out var error) && StatusText != null)
+            StatusText.Text = error;
+    }
     private async Task CheckForUpdatesAsync()
     {
         try
@@ -1667,7 +1904,7 @@ rmdir /S /Q "{tempRoot}"
     {
         var dialog = new Window
         {
-            Title = "Настройки KIRI Voice", Width = 540, Height = 420,
+            Title = "Настройки KIRI Voice", Width = 600, Height = 500,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this,
             ResizeMode = ResizeMode.NoResize,
             Background = new SolidColorBrush(Color.FromRgb(30, 32, 39)), Foreground = Brushes.White
@@ -1852,6 +2089,148 @@ rmdir /S /Q "{tempRoot}"
         soundPanel.Children.Add(testButton);
         tabs.Items.Add(new TabItem { Header = "Микрофон", Content = soundPanel });
 
+        var pendingHotkeys = _hotkeySettings.Clone();
+        var hotkeysPanel = new StackPanel { Margin = new Thickness(16) };
+        hotkeysPanel.Children.Add(new TextBlock
+        {
+            Text = "Глобальные горячие клавиши работают, даже когда KIRI Voice свёрнут или находится за другим окном.",
+            Foreground = Brushes.LightGray, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 16)
+        });
+
+        var hotkeyLabels = new Dictionary<string, TextBlock>();
+        var hotkeyEditButtons = new Dictionary<string, Button>();
+        string? capturingAction = null;
+        var captureStatus = new TextBlock
+        {
+            Text = "Нажми «Изменить», затем введи новую комбинацию клавиш.",
+            Foreground = Brushes.LightGray, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0)
+        };
+
+        void AddHotkeyRow(string action, string title)
+        {
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var actionText = new TextBlock
+            {
+                Text = title, Foreground = Brushes.White, FontSize = 13,
+                FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(actionText, 0);
+            row.Children.Add(actionText);
+
+            var keyText = new TextBlock
+            {
+                Text = FormatHotkey(GetHotkey(pendingHotkeys, action)),
+                Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            hotkeyLabels[action] = keyText;
+            var keyBadge = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(23, 26, 33)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(65, 69, 80)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(10, 0, 8, 0),
+                Child = keyText
+            };
+            Grid.SetColumn(keyBadge, 1);
+            row.Children.Add(keyBadge);
+
+            var editButton = new Button
+            {
+                Content = "Изменить", Padding = new Thickness(12, 7, 12, 7),
+                MinWidth = 94, VerticalAlignment = VerticalAlignment.Center
+            };
+            hotkeyEditButtons[action] = editButton;
+            editButton.Click += (_, _) =>
+            {
+                if (capturingAction != null && hotkeyEditButtons.TryGetValue(capturingAction, out var previousButton))
+                    previousButton.Content = "Изменить";
+                capturingAction = action;
+                editButton.Content = "Нажми клавиши…";
+                captureStatus.Text = $"Нажми новую комбинацию для действия «{title}». Esc — отмена.";
+                dialog.Activate();
+                Keyboard.Focus(editButton);
+            };
+            Grid.SetColumn(editButton, 2);
+            row.Children.Add(editButton);
+
+            hotkeysPanel.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(32, 34, 42)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(58, 61, 71)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12), Child = row
+            });
+        }
+
+        AddHotkeyRow("Microphone", "Микрофон — вкл. / выкл.");
+        AddHotkeyRow("Deafen", "Наушники — отключить / включить звук");
+        AddHotkeyRow("ScreenShare", "Демонстрация экрана — начать / остановить");
+        hotkeysPanel.Children.Add(captureStatus);
+        tabs.Items.Add(new TabItem { Header = "Горячие клавиши", Content = hotkeysPanel });
+
+        dialog.PreviewKeyDown += (_, args) =>
+        {
+            if (capturingAction == null) return;
+
+            var pressedKey = args.Key == Key.System ? args.SystemKey : args.Key;
+            if (pressedKey == Key.Escape)
+            {
+                hotkeyEditButtons[capturingAction].Content = "Изменить";
+                captureStatus.Text = "Изменение комбинации отменено.";
+                capturingAction = null;
+                args.Handled = true;
+                return;
+            }
+
+            if (IsModifierKey(pressedKey))
+            {
+                args.Handled = true;
+                return;
+            }
+
+            var modifiers = GetHotkeyModifiers(Keyboard.Modifiers);
+            if ((modifiers & (HotkeyModControl | HotkeyModShift | HotkeyModAlt | HotkeyModWindows)) == 0)
+            {
+                captureStatus.Text = "Добавь к клавише хотя бы один модификатор: Ctrl, Shift, Alt или Win.";
+                args.Handled = true;
+                return;
+            }
+
+            var virtualKey = KeyInterop.VirtualKeyFromKey(pressedKey);
+            if (virtualKey <= 0)
+            {
+                captureStatus.Text = "Не удалось распознать клавишу. Попробуй другую комбинацию.";
+                args.Handled = true;
+                return;
+            }
+
+            var gesture = new HotkeyGesture(modifiers, (uint)virtualKey);
+            var duplicateAction = new[] { "Microphone", "Deafen", "ScreenShare" }
+                .FirstOrDefault(action => action != capturingAction &&
+                    GetHotkey(pendingHotkeys, action).Modifiers == gesture.Modifiers &&
+                    GetHotkey(pendingHotkeys, action).VirtualKey == gesture.VirtualKey);
+            if (duplicateAction != null)
+            {
+                captureStatus.Text = $"Комбинация уже назначена: «{GetHotkeyActionName(duplicateAction)}». Выбери другую.";
+                args.Handled = true;
+                return;
+            }
+
+            var actionToUpdate = capturingAction;
+            SetHotkey(pendingHotkeys, actionToUpdate, gesture);
+            hotkeyLabels[actionToUpdate].Text = FormatHotkey(gesture);
+            hotkeyEditButtons[actionToUpdate].Content = "Изменить";
+            captureStatus.Text = $"Для действия «{GetHotkeyActionName(actionToUpdate)}» назначено: {FormatHotkey(gesture)}.";
+            capturingAction = null;
+            args.Handled = true;
+        };
         tabs.Items.Add(CreateStorageTab());
         var root = new DockPanel();
 
@@ -1866,6 +2245,19 @@ rmdir /S /Q "{tempRoot}"
                 MessageBox.Show(dialog, "Имя должно содержать от 1 до 32 символов.", "Профиль", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+            if (!HotkeySettingsAreUnique(pendingHotkeys))
+            {
+                MessageBox.Show(dialog, "У каждой функции должна быть своя уникальная комбинация клавиш.", "Горячие клавиши",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (!TryRegisterHotkeys(pendingHotkeys, out var hotkeyError))
+            {
+                MessageBox.Show(dialog, hotkeyError, "Горячие клавиши", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            UnregisterGlobalHotkeys();
+
             try
             {
                 SaveProfileName(value);
@@ -1882,8 +2274,10 @@ rmdir /S /Q "{tempRoot}"
                     Directory.CreateDirectory(Path.GetDirectoryName(InputDeviceFilePath)!);
                     File.WriteAllText(InputDeviceFilePath, index.ToString());
                 }
+                SaveHotkeySettings(pendingHotkeys);
             }
             catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Настройки"); return; }
+            _hotkeySettings = pendingHotkeys.Clone();
             _profileName = value;
             _myAvatarBytes = pendingAvatarBytes;
             ProfileAvatarImage.Source = _myAvatarBytes == null ? null : CreateAvatarImage(_myAvatarBytes);
@@ -1915,7 +2309,15 @@ rmdir /S /Q "{tempRoot}"
                 testInput = null;
             }
         };
-        dialog.ShowDialog();
+        UnregisterGlobalHotkeys();
+        try
+        {
+            dialog.ShowDialog();
+        }
+        finally
+        {
+            ApplyGlobalHotkeys();
+        }
     }
 
     private static byte[]? LoadAvatarBytes()
@@ -2085,6 +2487,9 @@ rmdir /S /Q "{tempRoot}"
 
     protected override void OnClosed(EventArgs e)
     {
+        UnregisterGlobalHotkeys();
+        _hotkeySource?.RemoveHook(HotkeyWindowProc);
+        _hotkeySource = null;
         DisconnectButton_Click(this, new RoutedEventArgs());
         try { _presenceSocket?.Abort(); } catch { }
         _presenceSocket?.Dispose();

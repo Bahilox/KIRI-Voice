@@ -69,7 +69,7 @@ jobs:
             enabled = $true
             channel = "stable"
             version = $version
-            releaseNotes = "KIRI Voice 5.9.2: новая единая иконка приложения, окна и ярлыка; остальные функции предыдущей версии сохранены."
+            releaseNotes = "KIRI Voice " + $version + ": добавлены глобальные горячие клавиши микрофона (Ctrl+Shift+Q), наушников (Ctrl+Shift+W) и демонстрации экрана (Ctrl+Shift+S); комбинации можно изменить в отдельной вкладке настроек."
             downloadUrl = $download
             sha256 = $hash
             publishedAt = (Get-Date).ToUniversalTime().ToString("o")
@@ -82,11 +82,11 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: KIRI Voice ${{ steps.version.outputs.version }}
           body: |
-            KIRI Voice 5.9.2
+            KIRI Voice ${{ steps.version.outputs.version }}
 
-            - Одна и та же иконка из предоставленного PNG используется приложением, окном и ярлыком.
-            - Прозрачный фон и исходный дизайн пончика сохранены.
-            - Функции KIRI Voice 5.9.1 сохранены.
+            - Добавлены глобальные горячие клавиши: микрофон — Ctrl+Shift+Q, наушники — Ctrl+Shift+W, демонстрация экрана — Ctrl+Shift+S.
+            - Добавлена отдельная вкладка «Горячие клавиши» в настройках.
+            - Каждую комбинацию можно переназначить; пользовательские назначения сохраняются локально.
           draft: false
           prerelease: false
           files: |
