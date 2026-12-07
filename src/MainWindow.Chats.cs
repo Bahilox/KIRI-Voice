@@ -131,8 +131,8 @@ public partial class MainWindow
             _chatHistory.SaveGroupMetadata(group.ConversationId, group.ParticipantIds, names);
         }
         RefreshGroupChats();
+        RefreshActiveChatNames();
     }
-
     private void RefreshActiveChatNames()
     {
         if (string.IsNullOrWhiteSpace(_activeConversationId)) return;
