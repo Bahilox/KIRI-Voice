@@ -1607,7 +1607,7 @@ rmdir /S /Q "{tempRoot}"
                             MessageBox.Show(this, "Сначала заверши текущий звонок.", "Входящий звонок", MessageBoxButton.OK, MessageBoxImage.Information);
                             return MessageBoxResult.No;
                         }
-                        return MessageBox.Show(this, $"{callerDisplayName} звонит тебе.\n\nПринять звонок?", "Входящий звонок KIRI Voice", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                        return ShowIncomingCall(callerId, callerDisplayName) ? MessageBoxResult.Yes : MessageBoxResult.No;
                     });
                     if (decision == MessageBoxResult.Yes)
                         await JoinRoomAsync(roomId, "Звонок от " + callerDisplayName, callerId);
