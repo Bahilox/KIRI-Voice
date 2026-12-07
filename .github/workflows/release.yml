@@ -60,7 +60,7 @@ jobs:
           Allow the app through Windows Firewall for private networks if prompted.
 
           INTERNET VOICE CHAT
-          Connect both computers to the same Render signaling URL and enter the same room phrase. WebRTC is used for direct audio and screen sharing when available; the room relay automatically carries voice or screen frames when a direct path cannot be established. Room files are relayed to all participants. Paste screenshots with Ctrl+V after using Win+Shift+S.
+          Connect both computers to the same Render signaling URL and enter the same room phrase. WebRTC is used for direct audio and screen sharing when available; the room relay automatically carries voice or screen frames when a direct path cannot be established. Chat sends only file cards and metadata. File contents transfer directly over WebRTC P2P only after the recipient clicks Download; Render does not relay file bytes. If a direct P2P path cannot be established, the file is not sent. Paste screenshots with Ctrl+V after using Win+Shift+S.
           "@ | Set-Content -Path "publish/ИНСТРУКЦИЯ.txt" -Encoding UTF8
           Compress-Archive -Path "publish/*" -DestinationPath $zip -CompressionLevel Optimal
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -70,7 +70,7 @@ jobs:
             enabled = $true
             channel = "stable"
             version = $version
-            releaseNotes = "KIRI Voice " + $version + ": исправлена передача голоса и демонстрации через резервный канал; восстановлена доставка файлов; добавлено прикрепление скриншотов через Ctrl+V; исправлены круглые аватары."
+            releaseNotes = "KIRI Voice " + $version + ": добавлена прямая P2P-передача файлов через WebRTC DataChannel; Render передаёт только карточки и метаданные; содержимое передаётся напрямую после нажатия «Скачать»; при недоступности P2P файл не пересылается через сервер."
             downloadUrl = $download
             sha256 = $hash
             publishedAt = (Get-Date).ToUniversalTime().ToString("o")
@@ -87,7 +87,8 @@ jobs:
 
             - Исправлена передача голоса: если прямой WebRTC-аудиоканал недоступен, используется резервная передача через комнату.
             - Исправлена демонстрация экрана: добавлена резервная передача кадров через комнату.
-            - Исправлена доставка файлов между участниками.
+            - Добавлена прямая P2P-передача файлов через WebRTC DataChannel. Render передаёт только карточку и метаданные; содержимое файла передаётся напрямую после нажатия «Скачать».
+            - Если прямое P2P-соединение невозможно, файл не отправляется через Render.
             - Добавлено прикрепление скриншотов кнопкой камеры или через Ctrl+V после Win+Shift+S.
             - Аватары участников теперь корректно обрезаются по кругу.
             - Сохранены настраиваемые горячие клавиши микрофона, наушников и демонстрации.

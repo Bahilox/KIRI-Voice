@@ -1,3 +1,4 @@
+using System.IO;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using NAudio.Wave;
@@ -21,6 +22,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         public int RemoteSystemAudioVolumePercent { get; set; } = 100;
         public RTCDataChannel? ScreenChannel { get; set; }
         public RTCDataChannel? SystemAudioChannel { get; set; }
+        public RTCDataChannel? FileChannel { get; set; }
         public WaveOut? SystemAudioOutput { get; set; }
         public BufferedWaveProvider? SystemAudioBuffer { get; set; }
         public readonly object SystemAudioLock = new();
@@ -52,6 +54,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
     public event Action<string>? StatusChanged;
     public event Action<string, bool>? SpeakingChanged;
     public event Action<string, byte[]>? ScreenFrameReceived;
+    public event Action<string, byte[]>? FileDataReceived;
     private readonly int _inputDeviceIndex;
     private readonly int _outputDeviceIndex;
     private readonly Dictionary<string, bool> _speakingStates = new();
@@ -101,12 +104,20 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         });
         peer.SystemAudioChannel = systemAudioChannelTask.GetAwaiter().GetResult();
         peer.SystemAudioChannel.onmessage += (_, _, data) => ReceiveSystemAudio(peer, data);
+        var fileChannelTask = pc.createDataChannel("kiri-files", new RTCDataChannelInit
+        {
+            ordered = true
+        });
+        peer.FileChannel = fileChannelTask.GetAwaiter().GetResult();
+        AttachFileChannel(remoteId, peer.FileChannel);
         pc.ondatachannel += channel =>
         {
             if (string.Equals(channel.label, "kiri-screen", StringComparison.Ordinal))
                 channel.onmessage += (_, _, data) => ScreenFrameReceived?.Invoke(remoteId, data);
             else if (string.Equals(channel.label, "kiri-system-audio", StringComparison.Ordinal))
                 channel.onmessage += (_, _, data) => ReceiveSystemAudio(peer, data);
+            else if (string.Equals(channel.label, "kiri-files", StringComparison.Ordinal))
+                AttachFileChannel(remoteId, channel);
         };
         pc.addTrack(new MediaStreamTrack(audio.GetAudioSourceFormats(), MediaStreamStatusEnum.SendRecv));
         audio.OnAudioSourceEncodedSample += (duration, sample) =>
@@ -281,6 +292,29 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             }
             catch { }
         }
+    }
+
+    private void AttachFileChannel(string remoteId, RTCDataChannel channel)
+    {
+        channel.onmessage += (_, _, data) => FileDataReceived?.Invoke(remoteId, data);
+    }
+
+    public bool IsFileChannelOpen(string remoteId) =>
+        _peers.TryGetValue(remoteId, out var peer) && peer.IsConnected && peer.FileChannel?.IsOpened == true;
+
+    public async Task SendFileDataAsync(string remoteId, byte[] data, CancellationToken cancellationToken = default)
+    {
+        if (!_peers.TryGetValue(remoteId, out var peer) || peer.FileChannel?.IsOpened != true)
+            throw new IOException("Прямой канал передачи файлов с участником не открыт.");
+        var channel = peer.FileChannel;
+        while (channel.bufferedAmount > 1024 * 1024)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Delay(10, cancellationToken);
+            if (!channel.IsOpened) throw new IOException("Прямое соединение прервано.");
+        }
+        if (!channel.IsOpened) throw new IOException("Прямое соединение прервано.");
+        channel.send(data);
     }
 
     public void StartSystemAudioCapture()

@@ -704,6 +704,7 @@ rmdir /S /Q "{tempRoot}"
             _voiceChat.StatusChanged += message => Dispatcher.BeginInvoke(new Action(() => StatusText.Text = message));
             _webrtc.SpeakingChanged += (participantId, speaking) =>
                 Dispatcher.BeginInvoke(new Action(() => SetParticipantSpeaking(participantId, speaking)));
+            _webrtc.FileDataReceived += HandleP2PFileData;
             _webrtc.ScreenFrameReceived += (participantId, frame) =>
                 Dispatcher.BeginInvoke(new Action(() => ShowScreenFrame(participantId, frame)));
             _participantNames.Clear();
@@ -859,7 +860,6 @@ rmdir /S /Q "{tempRoot}"
 
     private async Task ReceiveRelayMessagesAsync(ClientWebSocket socket)
     {
-        using var attachments = new AttachmentStore();
         var buffer = new byte[16 * 1024];
         try
         {
@@ -970,20 +970,11 @@ rmdir /S /Q "{tempRoot}"
                         catch (FormatException) { }
                     }
                 }
-                else if (text.StartsWith("FILE|"))
+                else if (text.StartsWith("FILE_OFFER|", StringComparison.Ordinal))
                 {
-                    var separator = text.IndexOf('|', 5);
-                    if (separator > 5)
-                    {
-                        var senderId = text[5..separator];
-                        try
-                        {
-                            var saved = attachments.Receive(senderId, text[(separator + 1)..]);
-                            if (saved != null) Dispatcher.Invoke(() => AddAttachmentMessage(senderId, saved));
-                        }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException or ArgumentException)
-                        { Dispatcher.Invoke(() => StatusText.Text = "Не удалось получить вложение: " + ex.Message); }
-                    }
+                    var separator = text.IndexOf('|', 11);
+                    if (separator > 11)
+                        HandleP2PFileOffer(text[11..separator], text[(separator + 1)..]);
                 }
                 else if (text.StartsWith("CHAT|"))
                 {
@@ -1013,7 +1004,6 @@ rmdir /S /Q "{tempRoot}"
                 {
                     Dispatcher.Invoke(() =>
                     {
-                        attachments.Cancel(text[6..]);
                         _roomParticipants.Remove(text[6..]);
                         if (_currentRoomHostId == text[6..]) _currentRoomHostId = "";
                         _participantNames.Remove(text[6..]);

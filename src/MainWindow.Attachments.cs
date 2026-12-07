@@ -175,13 +175,13 @@ public partial class MainWindow
         {
             if (message.Length > 0)
             {
-                await SendAttachmentWireAsync(socket, "CHAT|" + message);
+                await SendRoomTextAsync("CHAT|" + message);
                 AddChatMessage(_profileName, message);
                 ChatInputBox.Clear();
             }
             foreach (var file in files)
             {
-                await SendAttachmentAsync(socket, file);
+                await SendFileOfferAsync(file);
                 _pendingAttachments.Remove(file);
                 DeleteTemporaryAttachment(file);
                 RefreshAttachmentPreviews();
@@ -194,63 +194,6 @@ public partial class MainWindow
             RefreshAttachmentPreviews();
             SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ScreenshotButton.IsEnabled = ChatInputBox.IsEnabled = true;
         }
-    }
-
-    private async Task SendAttachmentWireAsync(ClientWebSocket socket, string text)
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await _relaySendLock.WaitAsync(timeout.Token);
-        try
-        {
-            if (!ReferenceEquals(socket, _relaySocket) || socket.State != WebSocketState.Open)
-                throw new IOException("Соединение прервано. Вложение можно отправить повторно.");
-            await socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, timeout.Token);
-        }
-        finally { _relaySendLock.Release(); }
-    }
-
-    private async Task SendAttachmentAsync(ClientWebSocket socket, string sourcePath)
-    {
-        var id = Guid.NewGuid().ToString("N");
-        string? localPath = null;
-        Task Send(AttachmentStore.Packet packet) => SendAttachmentWireAsync(socket, "FILE|" + JsonSerializer.Serialize(packet));
-        try
-        {
-            await using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, AttachmentStore.ChunkSize, true);
-            AttachmentStore.EnsureSpace(source.Length, AttachmentStore.GetAvailableSpace());
-            var name = AttachmentStore.SafeName(Path.GetFileName(sourcePath));
-            localPath = AttachmentStore.NewPath(name) + ".partial";
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await Send(new("begin", id, name, source.Length));
-            await using (var copy = new FileStream(localPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, AttachmentStore.ChunkSize, true))
-            {
-                var buffer = new byte[AttachmentStore.ChunkSize];
-                int count;
-                long sent = 0;
-                while ((count = await source.ReadAsync(buffer)) > 0)
-                {
-                    hash.AppendData(buffer, 0, count);
-                    AttachmentStore.EnsureSpace(count, AttachmentStore.GetAvailableSpace());
-                    await copy.WriteAsync(buffer.AsMemory(0, count));
-                    await Send(new("chunk", id, Data: Convert.ToBase64String(buffer, 0, count)));
-                    sent += count;
-                    StatusText.Text = $"Отправка {name}: {sent * 100d / Math.Max(1, source.Length):0}%";
-                }
-            }
-            var finalPath = localPath[..^8];
-            File.Move(localPath, finalPath);
-            localPath = finalPath;
-            await Send(new("end", id, Data: Convert.ToHexString(hash.GetHashAndReset())));
-            AddAttachmentMessage(_profileName, new(name, finalPath, source.Length));
-            localPath = null;
-            StatusText.Text = "Вложение передано серверу для участников комнаты.";
-        }
-        catch
-        {
-            try { await Send(new("cancel", id)); } catch { }
-            throw;
-        }
-        finally { if (localPath != null) { try { File.Delete(localPath); } catch { } } }
     }
 
     private static string FormatFileSize(long bytes) => bytes >= 1024L * 1024 * 1024 ? $"{bytes / 1073741824d:0.##} ГБ" : bytes >= 1024 * 1024 ? $"{bytes / 1048576d:0.##} МБ" : $"{bytes / 1024d:0.##} КБ";
@@ -300,7 +243,7 @@ public partial class MainWindow
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(new TextBlock { Text = "Фото и файлы", FontWeight = FontWeights.Bold, Foreground = Brushes.White });
         panel.Children.Add(new TextBlock { Text = AttachmentStore.DownloadDirectory, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 10, 0, 10) });
-        panel.Children.Add(new TextBlock { Text = "Полученные файлы и копии отправленных сохраняются здесь. Удаляй ненужные файлы в этой папке, чтобы освободить место. Лимита размера нет. Если места на диске недостаточно, файл не скачивается.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+        panel.Children.Add(new TextBlock { Text = "Полученные файлы сохраняются здесь. Отправленные файлы остаются на исходном компьютере и передаются напрямую только после нажатия «Скачать». Лимита размера нет. Если места на диске недостаточно, файл не скачивается.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
         var open = new Button { Content = "Показать локальные файлы", Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 12, 0, 0) };
         open.Click += (_, _) => ShowDownloads();
         panel.Children.Add(open);

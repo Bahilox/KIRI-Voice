@@ -9,12 +9,12 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapGet("/", () => Results.Json(new
 {
     name = "KIRI Voice Relay",
-    version = "5.9.4",
+    version = "5.9.5",
     status = "online",
     protocol = "WebSocket",
     authentication = "room phrase hash + private friend code",
     maxParticipantsPerRoom = 5,
-    features = new[] { "room-signaling", "file-transfer", "voice-relay-fallback", "screen-share-relay-fallback" }
+    features = new[] { "room-signaling", "p2p-file-transfer", "voice-relay-fallback", "screen-share-relay-fallback" }
 }));
 
 const int MaxParticipantsPerRoom = 5;
@@ -219,13 +219,18 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                     }
                     continue;
                 }
+                if (text.StartsWith("FILE_OFFER|", StringComparison.Ordinal))
+                {
+                    // Only file metadata is relayed. File bytes must use the peer-to-peer WebRTC data channel.
+                    if (text.Length <= 8 * 1024)
+                        await BroadcastAsync(room, userId,
+                            Encoding.UTF8.GetBytes($"FILE_OFFER|{userId}|{text[11..]}"),
+                            WebSocketMessageType.Text, context.RequestAborted);
+                    continue;
+                }
                 if (text.StartsWith("FILE|", StringComparison.Ordinal))
                 {
-                    // Stamp the connection ID; never trust a sender supplied in the payload.
-                    if (text.Length <= 40 * 1024)
-                        await BroadcastAsync(room, userId,
-                            Encoding.UTF8.GetBytes($"FILE|{userId}|{text[5..]}"),
-                            WebSocketMessageType.Text, context.RequestAborted);
+                    // Legacy file-content relay is intentionally disabled.
                     continue;
                 }
                 if (text.StartsWith("CHAT|", StringComparison.Ordinal))
