@@ -1986,7 +1986,7 @@ rmdir /S /Q "{tempRoot}"
 
     private void ChatFiles_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.Bitmap) || e.Data.GetDataPresent(DataFormats.UnicodeText)) && _webrtc?.FilePeers.Length > 0
+        e.Effects = (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.Bitmap) || e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text) || e.Data.GetDataPresent("UniformResourceLocatorW"))
             ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
@@ -2021,8 +2021,8 @@ rmdir /S /Q "{tempRoot}"
                 encoder.Frames.Add(BitmapFrame.Create(image));
                 using (var stream = File.Create(path)) encoder.Save(stream);
             }
-            else if (data.GetData(DataFormats.UnicodeText) is string text &&
-                Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == "https")
+            else if ((data.GetData(DataFormats.UnicodeText) as string ?? data.GetData(DataFormats.Text) as string) is string text &&
+                Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri.Scheme == "http"))
             {
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
                 using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead);
