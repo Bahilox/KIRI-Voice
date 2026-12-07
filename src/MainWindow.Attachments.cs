@@ -66,6 +66,8 @@ public partial class MainWindow
             else
                 tile.Children.Add(new TextBlock { Text = "Файл", Foreground = Brushes.LightGray });
             tile.Children.Add(new TextBlock { Text = Path.GetFileName(path), Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = path });
+            var fileSize = new FileInfo(path).Length;
+            tile.Children.Add(new TextBlock { Text = FormatFileSize(fileSize), Foreground = Brushes.LightGray, FontSize = 11, Margin = new Thickness(0, 2, 0, 4) });
             var remove = new Button { Content = "✕ Убрать", IsEnabled = !_sendingMessage };
             remove.Click += (_, _) => { if (!_sendingMessage) { _pendingAttachments.Remove(path); RefreshAttachmentPreviews(); } };
             tile.Children.Add(remove);
