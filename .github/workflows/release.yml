@@ -104,22 +104,22 @@ jobs:
             throw "Release $currentTag is not visible; refusing cleanup."
           }
 
-          $releaseOutput = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          $releaseTags = @(gh release list --limit 100 --json tagName --jq '.[].tagName')
           if ($LASTEXITCODE -ne 0) { throw "Could not list GitHub releases." }
-          $releaseTags = @($releaseOutput -split '\\r?\\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-
+          Write-Host "Releases found: $($releaseTags -join ', ')"
           foreach ($tagName in $releaseTags) {
-            if ($tagName -eq $currentTag) { continue }
+            $tagName = ([string]$tagName).Trim()
+            if (-not $tagName -or $tagName -eq $currentTag) { continue }
             Write-Host "Deleting old release and tag $tagName"
             gh release delete $tagName --cleanup-tag --yes
             if ($LASTEXITCODE -ne 0) { throw "Failed to delete old release $tagName." }
           }
 
           # Remove any orphaned tags that do not have a release.
-          $tagOutput = gh api "repos/$repo/git/matching-refs/tags/" --jq '.[].ref'
+          $tagRefs = @(gh api "repos/$repo/git/matching-refs/tags/" --jq '.[].ref')
           if ($LASTEXITCODE -ne 0) { throw "Could not list Git tags." }
-          $tagRefs = @($tagOutput -split '\\r?\\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
           foreach ($tagRef in $tagRefs) {
+            $tagRef = ([string]$tagRef).Trim()
             if (-not $tagRef.StartsWith("refs/tags/")) { continue }
             $tagName = $tagRef.Substring("refs/tags/".Length)
             if ($tagName -eq $currentTag) { continue }
@@ -127,17 +127,16 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Failed to delete old tag $tagName." }
           }
 
-          $remainingOutput = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          $remaining = @(gh release list --limit 100 --json tagName --jq '.[].tagName')
           if ($LASTEXITCODE -ne 0) { throw "Could not verify remaining releases." }
-          $remaining = @($remainingOutput -split '\\r?\\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          $remaining = @($remaining | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
           if ($remaining.Count -ne 1 -or $remaining[0] -ne $currentTag) {
             throw "Unexpected remaining releases: $($remaining -join ', ')"
           }
 
-          $remainingTagOutput = gh api "repos/$repo/git/matching-refs/tags/" --jq '.[].ref'
+          $remainingTagRefs = @(gh api "repos/$repo/git/matching-refs/tags/" --jq '.[].ref')
           if ($LASTEXITCODE -ne 0) { throw "Could not verify remaining tags." }
-          $remainingTagRefs = @($remainingTagOutput -split '\\r?\\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-          $remainingTagNames = @($remainingTagRefs | ForEach-Object { $_.Substring("refs/tags/".Length) })
+          $remainingTagNames = @($remainingTagRefs | ForEach-Object { ([string]$_).Trim().Substring("refs/tags/".Length) })
           if ($remainingTagNames.Count -ne 1 -or $remainingTagNames[0] -ne $currentTag) {
             throw "Unexpected remaining tags: $($remainingTagNames -join ', ')"
           }
