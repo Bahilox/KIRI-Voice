@@ -82,6 +82,25 @@ public partial class MainWindow
         { e.Handled = true; SendChatButton_Click(sender, new RoutedEventArgs()); }
     }
 
+
+    private void EmojiButton_Click(object sender, RoutedEventArgs e)
+    {
+        var popup = new ContextMenu { PlacementTarget = EmojiButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+        var groups = new[] { "😀 😃 😄 😁 😆 😅 😂 🙂 🙃 😉 😊 😍 🥰 😎 🤔 😭 😡", "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💯 🔥", "👍 👎 👏 🙌 🤝 🙏 💪 🎉 🥳 🤩", "🐱 🐶 🐼 🦊 🐸 🐵 🐧 🦄", "🍕 🍔 🍟 🍩 🍪 🍓 🍒 ☕ 🍰" };
+        foreach (var group in groups)
+        {
+            var row = new MenuItem { Header = group };
+            foreach (var emoji in group.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var item = new MenuItem { Header = emoji, FontSize = 18 };
+                item.Click += (_, _) => { ChatInputBox.Text += emoji; ChatInputBox.Focus(); ChatInputBox.CaretIndex = ChatInputBox.Text.Length; };
+                row.Items.Add(item);
+            }
+            popup.Items.Add(row);
+        }
+        popup.IsOpen = true;
+    }
+
     private async void SendChatButton_Click(object sender, RoutedEventArgs e)
     {
         if (_sendingMessage) return;
