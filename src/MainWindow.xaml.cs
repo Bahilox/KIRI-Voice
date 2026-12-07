@@ -32,7 +32,6 @@ public partial class MainWindow : Window
     private string? _availableUpdateVersion;
     private string? _availableUpdateUrl;
     private string? _availableUpdateDigest;
-    private DispatcherTimer? _updateCheckTimer;
     private string? _dismissedUpdateVersion;
     private readonly List<FriendContact> _friends = new();
     private readonly Dictionary<string, string> _participantNames = new(StringComparer.OrdinalIgnoreCase);
@@ -88,9 +87,6 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             await CheckForUpdatesAsync();
-            _updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(15) };
-            _updateCheckTimer.Tick += async (_, _) => await CheckForUpdatesAsync();
-            _updateCheckTimer.Start();
             await ConnectPresenceAsync();
         };
     }
