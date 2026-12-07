@@ -68,6 +68,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        DataObject.AddPastingHandler(ChatInputBox, ChatFiles_Paste);
         _profileName = LoadProfileName();
         _friendCode = LoadOrCreateFriendCode();
         _selectedInputDeviceIndex = LoadInputDeviceIndex();
@@ -1732,6 +1733,29 @@ rmdir /S /Q "{tempRoot}"
         };
         soundPanel.Children.Add(testButton);
         tabs.Items.Add(new TabItem { Header = "Микрофон", Content = soundPanel });
+        var storage = new StackPanel { Margin = new Thickness(16) };
+        var usage = new TextBlock { Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap };
+        storage.Children.Add(usage);
+        void RefreshStorage()
+        {
+            try
+            {
+                FileTransferStorage.EnsureDirectories();
+                usage.Text = string.Join("\n", new[] { "Images", "Files", "Temp" }.Select(folder =>
+                    folder + ": " + (Directory.EnumerateFiles(Path.Combine(FileTransferStorage.Root, folder), "*", SearchOption.AllDirectories)
+                    .Sum(file => new FileInfo(file).Length) / 1048576.0).ToString("F2") + " МиБ"));
+            }
+            catch (Exception ex) { usage.Text = ex.Message; }
+        }
+        RefreshStorage();
+        var openStorage = new Button { Content = "Показать локальные файлы", Margin = new Thickness(0, 12, 0, 0) };
+        openStorage.Click += (_, _) => { try { FileTransferStorage.EnsureDirectories(); Process.Start(new ProcessStartInfo(FileTransferStorage.Root) { UseShellExecute = true }); } catch (Exception ex) { usage.Text = ex.Message; } };
+        storage.Children.Add(openStorage);
+        var seed = new CheckBox { Content = "Раздавать скачанные файлы", IsChecked = _allowFileSeeding, Foreground = Brushes.White, Margin = new Thickness(0, 12, 0, 0) };
+        seed.Checked += (_, _) => _allowFileSeeding = true;
+        seed.Unchecked += (_, _) => _allowFileSeeding = false;
+        storage.Children.Add(seed);
+        tabs.Items.Add(new TabItem { Header = "Хранилище", Content = storage });
 
         var root = new DockPanel();
         DockPanel.SetDock(tabs, Dock.Top);
@@ -1955,7 +1979,7 @@ rmdir /S /Q "{tempRoot}"
 
     private void ChatFiles_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) && _webrtc?.FilePeers.Length > 0
+        e.Effects = (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.Bitmap) || e.Data.GetDataPresent(DataFormats.UnicodeText)) && _webrtc?.FilePeers.Length > 0
             ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
@@ -1965,6 +1989,47 @@ rmdir /S /Q "{tempRoot}"
         e.Handled = true;
         if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
             await OfferChatFilesAsync(paths);
+        else await OfferImageDataAsync(e.Data);
+    }
+
+    private async void ChatFiles_Paste(object sender, DataObjectPastingEventArgs e)
+    {
+        if (e.DataObject.GetDataPresent(DataFormats.Bitmap) || e.DataObject.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.CancelCommand();
+            if (e.DataObject.GetData(DataFormats.FileDrop) is string[] files) await OfferChatFilesAsync(files);
+            else await OfferImageDataAsync(e.DataObject);
+        }
+    }
+
+    private async Task OfferImageDataAsync(IDataObject data)
+    {
+        try
+        {
+            FileTransferStorage.EnsureDirectories();
+            var path = Path.Combine(FileTransferStorage.Root, "Images", Guid.NewGuid().ToString("N") + ".png");
+            if (data.GetData(DataFormats.Bitmap) is BitmapSource image)
+            {
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(image));
+                using (var stream = File.Create(path)) encoder.Save(stream);
+            }
+            else if (data.GetData(DataFormats.UnicodeText) is string text &&
+                Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == "https")
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+                using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead);
+                response.EnsureSuccessStatusCode();
+                var type = response.Content.Headers.ContentType?.MediaType;
+                var extension = type switch { "image/png" => ".png", "image/jpeg" => ".jpg", "image/gif" => ".gif", "image/webp" => ".webp", "image/bmp" => ".bmp", _ => null };
+                if (extension == null) throw new IOException("Ссылка не ведёт на поддерживаемую картинку.");
+                path = Path.ChangeExtension(path, extension);
+                await using (var output = File.Create(path)) await response.Content.CopyToAsync(output);
+            }
+            else return;
+            await OfferChatFilesAsync(new[] { path });
+        }
+        catch (Exception ex) { StatusText.Text = "Не удалось прикрепить изображение: " + ex.Message; }
     }
 
     private async void ChatFiles_Pick(object sender, RoutedEventArgs e)
