@@ -26,6 +26,8 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         public readonly object SystemAudioLock = new();
         public readonly ConcurrentQueue<RTCIceCandidateInit> PendingCandidates = new();
         public bool RemoteDescriptionSet;
+        public volatile bool IsConnected;
+        public long LastAudioPacketTicks;
     }
 
     private readonly string _localId;
@@ -147,7 +149,11 @@ public sealed class WebRtcPeerService : IAsyncDisposable
                         var amplified = (short)Math.Clamp((int)Math.Round(pcm[i] * gain), short.MinValue, short.MaxValue);
                         BitConverter.TryWriteBytes(pcmBytes.AsSpan(i * 2, 2), amplified);
                     }
-                    if (!_deafened) audio.GotAudioSample(pcmBytes);
+                    if (!_deafened)
+                    {
+                        audio.GotAudioSample(pcmBytes);
+                        Interlocked.Exchange(ref peer.LastAudioPacketTicks, DateTime.UtcNow.Ticks);
+                    }
                     UpdateSpeaking(remoteId, MeasureVoice(encoder, packet.Payload, peer.Format.Value), false);
                 }
             }
@@ -159,6 +165,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         };
         pc.onconnectionstatechange += async state =>
         {
+            peer.IsConnected = state == RTCPeerConnectionState.connected;
             StatusChanged?.Invoke($"WebRTC с {remoteId}: {state}");
             if (state == RTCPeerConnectionState.connected)
                 await audio.StartAudioSink();
@@ -403,6 +410,21 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         _peers.TryGetValue(participantId, out var peer) ? peer.RemoteSystemAudioVolumePercent : 100;
 
     public void SetDeafened(bool deafened) => _deafened = deafened;
+
+    public bool IsScreenChannelOpen(string participantId) =>
+        _peers.TryGetValue(participantId, out var peer) && peer.IsConnected && peer.ScreenChannel?.IsOpened == true;
+
+    public bool NeedsScreenRelay =>
+        _peers.Count > 0 && _peers.Values.Any(peer => !peer.IsConnected || peer.ScreenChannel?.IsOpened != true);
+
+    public bool HasRecentAudio(string participantId, TimeSpan? maxAge = null)
+    {
+        if (!_peers.TryGetValue(participantId, out var peer))
+            return false;
+        var lastTicks = Interlocked.Read(ref peer.LastAudioPacketTicks);
+        var age = maxAge ?? TimeSpan.FromMilliseconds(700);
+        return lastTicks > 0 && DateTime.UtcNow.Ticks - lastTicks <= age.Ticks;
+    }
 
     public void SetRemoteVolume(string participantId, int percent)
     {

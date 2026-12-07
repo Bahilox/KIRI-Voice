@@ -9,10 +9,12 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapGet("/", () => Results.Json(new
 {
     name = "KIRI Voice Relay",
+    version = "5.9.4",
     status = "online",
     protocol = "WebSocket",
     authentication = "room phrase hash + private friend code",
-    maxParticipantsPerRoom = 5
+    maxParticipantsPerRoom = 5,
+    features = new[] { "room-signaling", "file-transfer", "voice-relay-fallback", "screen-share-relay-fallback" }
 }));
 
 const int MaxParticipantsPerRoom = 5;
@@ -246,6 +248,35 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                     continue;
                 }
             }
+
+            if (result.MessageType == WebSocketMessageType.Binary &&
+                payload.Length >= 6 &&
+                payload[0] == (byte)'K' && payload[1] == (byte)'I' &&
+                payload[2] == (byte)'R' && payload[3] == (byte)'1')
+            {
+                var mediaType = payload[4];
+                var mediaLength = payload.Length - 5;
+                var validMedia = mediaType == 1
+                    ? mediaLength is > 0 and <= 4096
+                    : mediaType == 2 && mediaLength is > 0 and <= 60 * 1024;
+                if (!validMedia)
+                    continue;
+
+                var senderBytes = Encoding.ASCII.GetBytes(userId);
+                if (senderBytes.Length is 0 or > 64)
+                    continue;
+
+                // Stamp the authenticated room connection ID instead of trusting a client-supplied sender.
+                var relayed = new byte[payload.Length + senderBytes.Length + 1];
+                Buffer.BlockCopy(payload, 0, relayed, 0, 4);
+                relayed[4] = (byte)senderBytes.Length;
+                Buffer.BlockCopy(senderBytes, 0, relayed, 5, senderBytes.Length);
+                relayed[5 + senderBytes.Length] = mediaType;
+                Buffer.BlockCopy(payload, 5, relayed, 6 + senderBytes.Length, mediaLength);
+                await BroadcastAsync(room, userId, relayed, WebSocketMessageType.Binary, context.RequestAborted);
+                continue;
+            }
+
             await BroadcastAsync(room, userId, payload, result.MessageType, context.RequestAborted);
         }
     }

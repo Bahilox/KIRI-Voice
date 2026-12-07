@@ -6,9 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\kiri-donut-logo.ico</ApplicationIcon>
-    <Version>5.9.3</Version>
-    <AssemblyVersion>5.9.3.0</AssemblyVersion>
-    <FileVersion>5.9.3.0</FileVersion>
+    <Version>5.9.4</Version>
+    <AssemblyVersion>5.9.4.0</AssemblyVersion>
+    <FileVersion>5.9.4.0</FileVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="NAudio" Version="3.0.0" />

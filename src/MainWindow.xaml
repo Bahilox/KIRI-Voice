@@ -230,11 +230,12 @@
                                 <WrapPanel x:Name="AttachmentPreviewPanel" Margin="4"/>
                             </ScrollViewer>
                             <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="40"/><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
                                 <Button x:Name="AttachFileButton" Content="&#xE723;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource ControlButton}" Width="36" Height="36" ToolTip="Прикрепить фото или файл" Click="AttachFile_Click"/>
-                                <Button x:Name="EmojiButton" Grid.Column="1" Content="☺" Foreground="#AEB3BD" Background="Transparent" BorderThickness="0" FontSize="22" Width="36" Height="36" Click="EmojiButton_Click" ToolTip="Смайлики"/>
-                                <TextBox x:Name="ChatInputBox" Grid.Column="2" Style="{StaticResource FieldStyle}" Background="Transparent" BorderThickness="0" MaxHeight="110" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" KeyDown="ChatInput_KeyDown" ToolTip="Напиши сообщение… Enter — отправить, Shift+Enter — новая строка"/>
-                                <Button x:Name="SendMessageButton" Grid.Column="3" Content="➤" Style="{StaticResource ControlButton}" Width="40" Height="36" Background="#A64BC3" Click="SendChatButton_Click" ToolTip="Отправить"/>
+                                <Button x:Name="ScreenshotButton" Grid.Column="1" Content="&#xE722;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource ControlButton}" Width="36" Height="36" ToolTip="Прикрепить скриншот из буфера обмена (Win+Shift+S, затем Ctrl+V)" Click="PasteScreenshotButton_Click"/>
+                                <Button x:Name="EmojiButton" Grid.Column="2" Content="☺" Foreground="#AEB3BD" Background="Transparent" BorderThickness="0" FontSize="22" Width="36" Height="36" Click="EmojiButton_Click" ToolTip="Смайлики"/>
+                                <TextBox x:Name="ChatInputBox" Grid.Column="3" Style="{StaticResource FieldStyle}" Background="Transparent" BorderThickness="0" MaxHeight="110" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" KeyDown="ChatInput_KeyDown" ToolTip="Напиши сообщение… Enter — отправить, Shift+Enter — новая строка; Ctrl+V — вставить скриншот"/>
+                                <Button x:Name="SendMessageButton" Grid.Column="4" Content="➤" Style="{StaticResource ControlButton}" Width="40" Height="36" Background="#A64BC3" Click="SendChatButton_Click" ToolTip="Отправить"/>
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -244,7 +245,7 @@
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock x:Name="StatusText" Text="Добавь друга или подключись по кодовому слову." Foreground="#C9B8D0" FontSize="10" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.6" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.9.4" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
         </Grid>

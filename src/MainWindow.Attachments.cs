@@ -15,6 +15,7 @@ namespace KiriVoice;
 public partial class MainWindow
 {
     private readonly List<string> _pendingAttachments = new();
+    private readonly HashSet<string> _temporaryAttachments = new(StringComparer.OrdinalIgnoreCase);
     private bool _sendingMessage;
 
     private void AttachFile_Click(object sender, RoutedEventArgs e)
@@ -22,6 +23,49 @@ public partial class MainWindow
         var picker = new OpenFileDialog { Title = "Выбрать фото или файл", Filter = "Все файлы|*.*", CheckFileExists = true, Multiselect = true };
         if (picker.ShowDialog(this) != true) return;
         foreach (var file in picker.FileNames) SetPendingAttachment(file);
+    }
+
+    private void PasteScreenshotButton_Click(object sender, RoutedEventArgs e) => AddClipboardScreenshot();
+
+    private void AddClipboardScreenshot()
+    {
+        try
+        {
+            if (!Clipboard.ContainsImage())
+            {
+                StatusText.Text = "Сначала сделай скриншот через Win+Shift+S, затем нажми сюда или Ctrl+V.";
+                return;
+            }
+
+            var image = Clipboard.GetImage();
+            if (image == null)
+            {
+                StatusText.Text = "В буфере обмена нет изображения.";
+                return;
+            }
+
+            var directory = Path.Combine(Path.GetTempPath(), "KIRI Voice", "Screenshots");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            using (var stream = File.Create(path))
+                encoder.Save(stream);
+
+            _temporaryAttachments.Add(path);
+            SetPendingAttachment(path);
+            StatusText.Text = "Скриншот прикреплён. Нажми «Отправить».";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Не удалось прикрепить скриншот: " + ex.Message;
+        }
+    }
+
+    private void DeleteTemporaryAttachment(string path)
+    {
+        if (!_temporaryAttachments.Remove(path)) return;
+        try { File.Delete(path); } catch { }
     }
 
     private void ChatAttachment_DragOver(object sender, DragEventArgs e)
@@ -69,7 +113,7 @@ public partial class MainWindow
             var fileSize = new FileInfo(path).Length;
             tile.Children.Add(new TextBlock { Text = FormatFileSize(fileSize), Foreground = Brushes.LightGray, FontSize = 11, Margin = new Thickness(0, 2, 0, 4) });
             var remove = new Button { Content = "✕ Убрать", IsEnabled = !_sendingMessage };
-            remove.Click += (_, _) => { if (!_sendingMessage) { _pendingAttachments.Remove(path); RefreshAttachmentPreviews(); } };
+            remove.Click += (_, _) => { if (!_sendingMessage) { _pendingAttachments.Remove(path); DeleteTemporaryAttachment(path); RefreshAttachmentPreviews(); } };
             tile.Children.Add(remove);
             AttachmentPreviewPanel.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(43,47,57)), CornerRadius = new CornerRadius(8), Padding = new Thickness(5), Margin = new Thickness(3), Child = tile });
         }
@@ -78,6 +122,20 @@ public partial class MainWindow
 
     private void ChatInput_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.V && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            try
+            {
+                if (Clipboard.ContainsImage())
+                {
+                    e.Handled = true;
+                    AddClipboardScreenshot();
+                    return;
+                }
+            }
+            catch { }
+        }
+
         if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
         { e.Handled = true; SendChatButton_Click(sender, new RoutedEventArgs()); }
     }
@@ -112,7 +170,7 @@ public partial class MainWindow
         if (message.Length > 4000) { StatusText.Text = "Максимум 4000 символов в сообщении."; return; }
         _sendingMessage = true;
         RefreshAttachmentPreviews();
-        SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = false;
+        SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ScreenshotButton.IsEnabled = ChatInputBox.IsEnabled = false;
         try
         {
             if (message.Length > 0)
@@ -125,6 +183,7 @@ public partial class MainWindow
             {
                 await SendAttachmentAsync(socket, file);
                 _pendingAttachments.Remove(file);
+                DeleteTemporaryAttachment(file);
                 RefreshAttachmentPreviews();
             }
         }
@@ -133,7 +192,7 @@ public partial class MainWindow
         {
             _sendingMessage = false;
             RefreshAttachmentPreviews();
-            SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = true;
+            SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ScreenshotButton.IsEnabled = ChatInputBox.IsEnabled = true;
         }
     }
 
