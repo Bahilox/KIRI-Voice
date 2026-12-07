@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: kiri-release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   release:
     runs-on: windows-latest
@@ -111,8 +115,12 @@ jobs:
             $tagName = ([string]$tagName).Trim()
             if (-not $tagName -or $tagName -eq $currentTag) { continue }
             Write-Host "Deleting old release and tag $tagName"
-            gh release delete $tagName --cleanup-tag --yes
-            if ($LASTEXITCODE -ne 0) { throw "Failed to delete old release $tagName." }
+            gh release delete $tagName --cleanup-tag --yes 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              gh release view $tagName --json tagName --jq '.tagName' 2>$null | Out-Null
+              if ($LASTEXITCODE -eq 0) { throw "Failed to delete old release $tagName." }
+              Write-Host "Old release $tagName was already removed"
+            }
           }
 
           # Remove any orphaned tags that do not have a release.
@@ -123,8 +131,12 @@ jobs:
             if (-not $tagRef.StartsWith("refs/tags/")) { continue }
             $tagName = $tagRef.Substring("refs/tags/".Length)
             if ($tagName -eq $currentTag) { continue }
-            gh api -X DELETE "repos/$repo/git/refs/tags/$tagName" | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Failed to delete old tag $tagName." }
+            gh api -X DELETE "repos/$repo/git/refs/tags/$tagName" 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              gh api "repos/$repo/git/ref/tags/$tagName" --jq '.ref' 2>$null | Out-Null
+              if ($LASTEXITCODE -eq 0) { throw "Failed to delete old tag $tagName." }
+              Write-Host "Old tag $tagName was already removed"
+            }
           }
 
           $remaining = @(gh release list --limit 100 --json tagName --jq '.[].tagName')
