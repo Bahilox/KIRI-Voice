@@ -1756,6 +1756,12 @@ rmdir /S /Q "{tempRoot}"
         seed.Checked += (_, _) => _allowFileSeeding = true;
         seed.Unchecked += (_, _) => _allowFileSeeding = false;
         storage.Children.Add(seed);
+        storage.Children.Add(new TextBlock { Text = "Лимит отдачи (КиБ/с)", Foreground = Brushes.LightGray, Margin = new Thickness(0, 8, 0, 0) });
+        var limit = new Slider { Minimum = 64, Maximum = 16384, Value = _uploadLimitKiB, TickFrequency = 64, IsSnapToTickEnabled = true };
+        var limitLabel = new TextBlock { Text = _uploadLimitKiB + " КиБ/с", Foreground = Brushes.White };
+        limit.ValueChanged += (_, _) => { _uploadLimitKiB = (int)limit.Value; limitLabel.Text = _uploadLimitKiB + " КиБ/с"; };
+        storage.Children.Add(limit);
+        storage.Children.Add(limitLabel);
         tabs.Items.Add(new TabItem { Header = "Хранилище", Content = storage });
 
         var root = new DockPanel();
@@ -2107,6 +2113,9 @@ rmdir /S /Q "{tempRoot}"
     private readonly Dictionary<string, TaskCompletionSource<byte[]>> _chunkRequests = new();
     private readonly HashSet<string> _activeDownloads = new(StringComparer.OrdinalIgnoreCase);
     private bool _allowFileSeeding = true;
+    private int _uploadLimitKiB = 2048;
+    private readonly SemaphoreSlim _uploadGate = new(1, 1);
+    private long _nextUploadTick;
 
     private bool TryFileSend(string peer, byte[] packet)
     {
@@ -2152,7 +2161,16 @@ rmdir /S /Q "{tempRoot}"
                 input.Position = index * local.ChunkSize;
                 await input.ReadExactlyAsync(reply.AsMemory(49, size));
                 SHA256.HashData(reply.AsSpan(49)).CopyTo(reply.AsSpan(17, 32));
-                TryFileSend(participantId, reply);
+                await _uploadGate.WaitAsync();
+                try
+                {
+                    var delay = _nextUploadTick - Environment.TickCount64;
+                    if (delay > 0) await Task.Delay((int)Math.Min(delay, 60000));
+                    if (!_allowFileSeeding) return;
+                    TryFileSend(participantId, reply);
+                    _nextUploadTick = Environment.TickCount64 + Math.Max(1L, (long)Math.Ceiling(reply.Length * 1000.0 / (_uploadLimitKiB * 1024.0)));
+                }
+                finally { _uploadGate.Release(); }
                 return;
             }
             if (!text.StartsWith("OFFER|", StringComparison.Ordinal)) return;
