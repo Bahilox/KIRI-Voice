@@ -1027,6 +1027,16 @@ rmdir /S /Q "{tempRoot}"
                         PeerDetailsText.Text = "Новый участник подключился. Он инициирует прямое соединение.";
                         StatusText.Text = $"В комнате появился участник: {peerId}";
                     });
+
+                    // Re-announce our profile to the newcomer. This also keeps late joins
+                    // working with older relay instances that do not retain profile snapshots.
+                    try
+                    {
+                        await SendRoomTextAsync("PROFILE|" + _profileName.Replace("|", ""));
+                        await SendRoomTextAsync("AVATAR|" + _friendCode + "|" +
+                            (_myAvatarBytes is { Length: > 0 } ? Convert.ToBase64String(_myAvatarBytes) : ""));
+                    }
+                    catch { }
                 }
                 else if (text.StartsWith("LEAVE|"))
                 {
@@ -1437,6 +1447,7 @@ rmdir /S /Q "{tempRoot}"
                     var callerId = parts[1];
                     var roomId = parts[2];
                     var callerName = parts[3];
+                    var callerDisplayName = await Dispatcher.InvokeAsync(() => FindFriendName(callerId) ?? callerName);
                     var decision = await Dispatcher.InvokeAsync(() =>
                     {
                         if (_relaySocket != null)
@@ -1444,10 +1455,10 @@ rmdir /S /Q "{tempRoot}"
                             MessageBox.Show(this, "Сначала заверши текущий звонок.", "Входящий звонок", MessageBoxButton.OK, MessageBoxImage.Information);
                             return MessageBoxResult.No;
                         }
-                        return MessageBox.Show(this, $"{callerName} звонит тебе.\n\nПринять звонок?", "Входящий звонок KIRI Voice", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                        return MessageBox.Show(this, $"{callerDisplayName} звонит тебе.\n\nПринять звонок?", "Входящий звонок KIRI Voice", MessageBoxButton.YesNo, MessageBoxImage.Question);
                     });
                     if (decision == MessageBoxResult.Yes)
-                        await JoinRoomAsync(roomId, "Звонок от " + callerName);
+                        await JoinRoomAsync(roomId, "Звонок от " + callerDisplayName);
                 }
             }
         }
@@ -2966,7 +2977,7 @@ rmdir /S /Q "{tempRoot}"
         var block = new Border { Background = new SolidColorBrush(Color.FromRgb(43, 47, 57)),
             CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 5) };
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = sender, Foreground = new SolidColorBrush(Color.FromRgb(170, 179, 255)), FontSize = 10, FontWeight = FontWeights.SemiBold });
+        stack.Children.Add(new TextBlock { Text = GetParticipantDisplayName(sender), Foreground = new SolidColorBrush(Color.FromRgb(170, 179, 255)), FontSize = 10, FontWeight = FontWeights.SemiBold });
         stack.Children.Add(new TextBlock { Text = message, Foreground = Brushes.WhiteSmoke, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         block.Child = stack;
         ChatMessagesPanel.Children.Add(block);

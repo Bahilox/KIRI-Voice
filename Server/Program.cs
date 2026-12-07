@@ -9,7 +9,7 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapGet("/", () => Results.Json(new
 {
     name = "KIRI Voice Relay",
-    version = "5.9.9",
+    version = "5.9.10",
     status = "online",
     protocol = "WebSocket",
     authentication = "room phrase hash + private friend code",
