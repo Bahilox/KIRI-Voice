@@ -95,55 +95,50 @@ jobs:
           CURRENT_TAG: ${{ steps.version.outputs.tag }}
         run: |
           $ErrorActionPreference = "Stop"
-          $headers = @{
-            Authorization = "Bearer $env:GH_TOKEN"
-            Accept = "application/vnd.github+json"
-            "X-GitHub-Api-Version" = "2022-11-28"
-          }
           $repo = $env:GITHUB_REPOSITORY
           $currentTag = ([string]$env:CURRENT_TAG).Trim()
 
-          # Do not delete anything unless the new release is visible in GitHub.
-          $latestRelease = $null
-          for ($attempt = 0; $attempt -lt 10; $attempt++) {
-            try {
-              $latestRelease = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/tags/$currentTag"
-              if ($latestRelease -and ([string]$latestRelease.tag_name).Trim() -eq $currentTag) { break }
-            } catch {
-              $latestRelease = $null
-            }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $latestRelease -or ([string]$latestRelease.tag_name).Trim() -ne $currentTag) {
-            throw "Release $currentTag is not visible; refusing to delete any versions."
+          # Confirm the new release exists before removing anything.
+          $visibleTag = (gh release view $currentTag --json tagName --jq '.tagName').Trim()
+          if ($LASTEXITCODE -ne 0 -or $visibleTag -ne $currentTag) {
+            throw "Release $currentTag is not visible; refusing cleanup."
           }
 
-          $releases = @(Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases?per_page=100")
-          foreach ($release in $releases) {
-            $releaseTag = ([string]$release.tag_name).Trim()
-            if ($release.id -eq $latestRelease.id -or $releaseTag -eq $currentTag) { continue }
-            Write-Host "Deleting old release $releaseTag"
-            Invoke-RestMethod -Method Delete -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/$($release.id)" | Out-Null
+          $releaseOutput = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE -ne 0) { throw "Could not list GitHub releases." }
+          $releaseTags = @($releaseOutput -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+          foreach ($tagName in $releaseTags) {
+            if ($tagName -eq $currentTag) { continue }
+            Write-Host "Deleting old release and tag $tagName"
+            gh release delete $tagName --cleanup-tag --yes
+            if ($LASTEXITCODE -ne 0) { throw "Failed to delete old release $tagName." }
           }
 
-          # Remove old tag refs too; ignore refs already removed by release cleanup.
-          $tags = @(Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/git/matching-refs/tags/")
-          foreach ($tag in $tags) {
-            $tagRef = [string]$tag.ref
+          # Remove any orphaned tags that do not have a release.
+          $tagOutput = gh api "repos/$repo/git/matching-refs/tags/" --jq '.[].ref'
+          if ($LASTEXITCODE -ne 0) { throw "Could not list Git tags." }
+          $tagRefs = @($tagOutput -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          foreach ($tagRef in $tagRefs) {
             if (-not $tagRef.StartsWith("refs/tags/")) { continue }
             $tagName = $tagRef.Substring("refs/tags/".Length)
             if ($tagName -eq $currentTag) { continue }
-            $encodedTag = [Uri]::EscapeDataString($tagName)
-            try {
-              Invoke-RestMethod -Method Delete -Headers $headers -Uri "https://api.github.com/repos/$repo/git/refs/tags/$encodedTag" | Out-Null
-              Write-Host "Deleted old tag $tagName"
-            } catch {
-              $status = 0
-              if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
-                $status = [int]$_.Exception.Response.StatusCode
-              }
-              if ($status -ne 404 -and $status -ne 422) { throw }
-              Write-Host "Old tag $tagName was already absent"
-            }
+            gh api -X DELETE "repos/$repo/git/refs/tags/$tagName" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Failed to delete old tag $tagName." }
           }
-          Write-Host "Kept only release and tag $currentTag."
+
+          $remainingOutput = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE -ne 0) { throw "Could not verify remaining releases." }
+          $remaining = @($remainingOutput -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          if ($remaining.Count -ne 1 -or $remaining[0] -ne $currentTag) {
+            throw "Unexpected remaining releases: $($remaining -join ', ')"
+          }
+
+          $remainingTagOutput = gh api "repos/$repo/git/matching-refs/tags/" --jq '.[].ref'
+          if ($LASTEXITCODE -ne 0) { throw "Could not verify remaining tags." }
+          $remainingTagRefs = @($remainingTagOutput -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          $remainingTagNames = @($remainingTagRefs | ForEach-Object { $_.Substring("refs/tags/".Length) })
+          if ($remainingTagNames.Count -ne 1 -or $remainingTagNames[0] -ne $currentTag) {
+            throw "Unexpected remaining tags: $($remainingTagNames -join ', ')"
+          }
+          Write-Host "Only $currentTag release and tag remain."
