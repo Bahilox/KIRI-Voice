@@ -97,8 +97,8 @@
                             <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#3A3D48"/></Trigger>
-                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#3B4270"/></Trigger>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#493453"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#62406F"/></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="#777B86"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -111,6 +111,67 @@
             <Setter Property="MinWidth" Value="255"/>
             <Setter Property="MaxDropDownHeight" Value="240"/>
             <Setter Property="ItemContainerStyle" Value="{StaticResource DarkComboBoxItem}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="DropToggle" Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Surface" Background="#342440" BorderBrush="#704080" BorderThickness="1" CornerRadius="7">
+                                            <Path Data="M 0 0 L 4 4 L 8 0" Stroke="#D5B8E0" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#493453"/></Trigger>
+                                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#D58AE4"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter Margin="10,8,28,8" VerticalAlignment="Center" IsHitTestVisible="False"
+                                Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" TextElement.Foreground="#F3E6F7"/>
+                            <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="Fade">
+                                <Border Background="#21192B" BorderBrush="#704080" BorderThickness="1" CornerRadius="8" Padding="4" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="DropToggle" Property="Opacity" Value="0.5"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="MicSlider" TargetType="Slider">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid Background="Transparent">
+                            <Border Height="5" Background="#52365F" CornerRadius="2" Margin="8,0"/>
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="#A64BC3" Height="5" CornerRadius="2"/></ControlTemplate></RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Width="16" Height="16" Cursor="Hand">
+                                        <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#D58AE4" BorderBrush="#F3E6F7" BorderThickness="1" CornerRadius="8"/></ControlTemplate></Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
     <Grid>
@@ -305,7 +366,7 @@
         </Grid>
         <Popup x:Name="MicSettingsPopup" PlacementTarget="{Binding ElementName=MicSettingsButton}" Placement="Top" StaysOpen="False"
                AllowsTransparency="True" PopupAnimation="Fade">
-            <Border Background="#17181D" BorderBrush="#3A3C45" BorderThickness="1" CornerRadius="12" Padding="16" Width="310">
+            <Border Background="#21192B" BorderBrush="#704080" BorderThickness="1" CornerRadius="12" Padding="16" Width="310">
                 <StackPanel>
                     <TextBlock Text="Устройство ввода" Style="{StaticResource PopupLabel}" Margin="0,0,0,5"/>
                     <ComboBox x:Name="InputDeviceCombo" Style="{StaticResource PopupCombo}" SelectionChanged="AudioDeviceCombo_SelectionChanged"/>
@@ -318,11 +379,11 @@
                     <TextBlock Text="Устройство вывода" Style="{StaticResource PopupLabel}"/>
                     <ComboBox x:Name="OutputDeviceCombo" Style="{StaticResource PopupCombo}" SelectionChanged="AudioDeviceCombo_SelectionChanged"/>
                     <TextBlock Text="Громкость микрофона" Style="{StaticResource PopupLabel}"/>
-                    <Slider x:Name="MicVolumeSlider" Minimum="0" Maximum="200" Value="100" TickFrequency="10" ValueChanged="AudioSlider_ValueChanged"/>
+                    <Slider x:Name="MicVolumeSlider" Style="{StaticResource MicSlider}" Minimum="0" Maximum="200" Value="100" TickFrequency="10" ValueChanged="AudioSlider_ValueChanged"/>
                     <TextBlock Text="Входная чувствительность" Style="{StaticResource PopupLabel}"/>
-                    <Slider x:Name="MicSensitivitySlider" Minimum="0" Maximum="100" Value="45" TickFrequency="5" ValueChanged="AudioSlider_ValueChanged"/>
+                    <Slider x:Name="MicSensitivitySlider" Style="{StaticResource MicSlider}" Minimum="0" Maximum="100" Value="45" TickFrequency="5" ValueChanged="AudioSlider_ValueChanged"/>
                     <TextBlock Text="Громкость звука" Style="{StaticResource PopupLabel}"/>
-                    <Slider x:Name="OutputVolumeSlider" Minimum="0" Maximum="200" Value="100" TickFrequency="10" ValueChanged="AudioSlider_ValueChanged"/>
+                    <Slider x:Name="OutputVolumeSlider" Style="{StaticResource MicSlider}" Minimum="0" Maximum="200" Value="100" TickFrequency="10" ValueChanged="AudioSlider_ValueChanged"/>
                 </StackPanel>
             </Border>
         </Popup>
