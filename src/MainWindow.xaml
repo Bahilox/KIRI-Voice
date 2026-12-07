@@ -217,11 +217,12 @@
                     </StackPanel>
                 </Border>
                 <Grid Grid.Row="1" Margin="12,8,12,10" Background="Transparent" AllowDrop="True" PreviewDragOver="ChatFiles_DragOver" PreviewDrop="ChatFiles_Drop">
-                    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <ScrollViewer x:Name="ChatScrollViewer" Grid.Row="0" VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="ChatMessagesPanel"/>
                     </ScrollViewer>
-                    <Border Grid.Row="1" Margin="0,8,0,0" Background="#303238" CornerRadius="24" Padding="14,8">
+                    <WrapPanel x:Name="PendingAttachmentsPanel" Grid.Row="1" Margin="0,4"/>
+                    <Border Grid.Row="2" Margin="0,8,0,0" Background="#303238" CornerRadius="24" Padding="14,8">
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="36"/></Grid.ColumnDefinitions>
                             <Button Grid.Column="0" Content="&#xE723;" FontFamily="Segoe MDL2 Assets" Foreground="#B5BAC1" FontSize="20" Background="Transparent" BorderThickness="0" Click="ChatFiles_Pick" ToolTip="Прикрепить файлы" Cursor="Hand"/>
