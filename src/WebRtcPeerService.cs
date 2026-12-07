@@ -18,6 +18,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         public required AudioEncoder Encoder { get; init; }
         public AudioFormat? Format { get; set; }
         public int RemoteVolumePercent { get; set; } = 100;
+        public int RemoteSystemAudioVolumePercent { get; set; } = 100;
         public RTCDataChannel? ScreenChannel { get; set; }
         public RTCDataChannel? SystemAudioChannel { get; set; }
         public WaveOut? SystemAudioOutput { get; set; }
@@ -376,9 +377,30 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             if (peer.SystemAudioBuffer.WaveFormat.SampleRate != sampleRate ||
                 peer.SystemAudioBuffer.WaveFormat.Channels != channels)
                 return;
-            peer.SystemAudioBuffer.AddSamples(packet, 10, packet.Length - 10);
+            var audioData = packet.AsSpan(10).ToArray();
+            var gain = peer.RemoteSystemAudioVolumePercent / 100.0;
+            if (gain <= 0) Array.Clear(audioData);
+            else if (Math.Abs(gain - 1.0) > 0.001)
+            {
+                for (var offset = 0; offset + 1 < audioData.Length; offset += 2)
+                {
+                    var sample = BitConverter.ToInt16(audioData, offset);
+                    var amplified = (short)Math.Clamp((int)Math.Round(sample * gain), short.MinValue, short.MaxValue);
+                    BitConverter.GetBytes(amplified).CopyTo(audioData, offset);
+                }
+            }
+            peer.SystemAudioBuffer.AddSamples(audioData, 0, audioData.Length);
         }
     }
+
+    public void SetRemoteSystemAudioVolume(string participantId, int percent)
+    {
+        if (_peers.TryGetValue(participantId, out var peer))
+            peer.RemoteSystemAudioVolumePercent = Math.Clamp(percent, 0, 300);
+    }
+
+    public int GetRemoteSystemAudioVolume(string participantId) =>
+        _peers.TryGetValue(participantId, out var peer) ? peer.RemoteSystemAudioVolumePercent : 100;
 
     public void SetDeafened(bool deafened) => _deafened = deafened;
 
