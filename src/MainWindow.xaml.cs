@@ -1654,11 +1654,86 @@ rmdir /S /Q "{tempRoot}"
     {
         var dialog = new Window
         {
-            Title = "Настройки KIRI Voice", Width = 500, Height = 360,
+            Title = "Настройки KIRI Voice", Width = 540, Height = 420,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this,
             ResizeMode = ResizeMode.NoResize,
             Background = new SolidColorBrush(Color.FromRgb(30, 32, 39)), Foreground = Brushes.White
         };
+        var settingsResources = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse("""
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style TargetType="TabControl">
+        <Setter Property="Background" Value="#25272E"/>
+        <Setter Property="Foreground" Value="#F2F3F5"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Template">
+            <Setter.Value><ControlTemplate TargetType="TabControl">
+                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <TabPanel IsItemsHost="True" Margin="0,0,0,8"/>
+                    <Border Grid.Row="1" Background="#25272E" CornerRadius="12" Padding="4">
+                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"/>
+                    </Border>
+                </Grid>
+            </ControlTemplate></Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="TabItem">
+        <Setter Property="Foreground" Value="#B5BAC1"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+            <Border x:Name="Surface" Background="Transparent" CornerRadius="8" Padding="16,10" Margin="0,0,4,0">
+                <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#353842"/></Trigger>
+                <Trigger Property="IsSelected" Value="True"><Setter TargetName="Surface" Property="Background" Value="#414550"/><Setter Property="Foreground" Value="White"/></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="Button">
+        <Setter Property="Background" Value="#363943"/>
+        <Setter Property="Foreground" Value="#F2F3F5"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+            <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.8"/></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+        <Setter Property="Background" Value="#171A21"/>
+        <Setter Property="Foreground" Value="#F2F3F5"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+            <Grid>
+                <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                    <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="#171A21" BorderBrush="#414550" BorderThickness="1" CornerRadius="6"/></ControlTemplate></ToggleButton.Template>
+                </ToggleButton>
+                <ContentPresenter IsHitTestVisible="False" Margin="10,8,30,8" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+                <TextBlock Text="⌄" Foreground="#F2F3F5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" IsHitTestVisible="False"/>
+                <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True">
+                    <Border Background="#25272E" BorderBrush="#414550" BorderThickness="1" CornerRadius="6" MinWidth="{TemplateBinding ActualWidth}">
+                        <ScrollViewer MaxHeight="240"><ItemsPresenter/></ScrollViewer>
+                    </Border>
+                </Popup>
+            </Grid>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="ComboBoxItem">
+        <Setter Property="Foreground" Value="#F2F3F5"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+            <Border x:Name="Surface" Background="#25272E" Padding="10,8"><ContentPresenter/></Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Surface" Property="Background" Value="#414550"/></Trigger>
+                <Trigger Property="IsSelected" Value="True"><Setter TargetName="Surface" Property="Background" Value="#363943"/></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+</ResourceDictionary>
+""");
+        dialog.Resources.MergedDictionaries.Add(settingsResources);
         var tabs = new TabControl { Margin = new Thickness(14) };
 
         var profilePanel = new StackPanel { Margin = new Thickness(16) };
@@ -1669,7 +1744,7 @@ rmdir /S /Q "{tempRoot}"
         byte[]? pendingAvatarBytes = _myAvatarBytes;
         var avatarButton = new Button { Content = pendingAvatarBytes == null ? "Выбрать аватарку…" : "Изменить аватарку…",
             Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
-        var avatarPreview = new Image { Width = 72, Height = 72, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 12, 0, 0) };
+        var avatarPreview = new Image { Width = 84, Height = 84, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 12, 0, 0), Clip = new EllipseGeometry(new Point(42, 42), 42, 42) };
         if (pendingAvatarBytes != null) avatarPreview.Source = CreateAvatarImage(pendingAvatarBytes);
         avatarButton.Click += (_, _) =>
         {
@@ -1688,7 +1763,7 @@ rmdir /S /Q "{tempRoot}"
         tabs.Items.Add(new TabItem { Header = "Профиль", Content = profilePanel });
 
         var soundPanel = new StackPanel { Margin = new Thickness(16) };
-        soundPanel.Children.Add(new TextBlock { Text = "УСТРОЙСТВО ВВОДА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 0, 8) });
+        soundPanel.Children.Add(new TextBlock { Text = "УСТРОЙСТВО ВВОДА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.LightGray, Margin = new Thickness(0, 0, 0, 8) });
         var devices = new ComboBox { Padding = new Thickness(8), MinWidth = 390 };
         devices.Items.Add(new ComboBoxItem { Content = "Устройство по умолчанию Windows", Tag = -1 });
         for (var i = 0; i < WaveIn.DeviceCount; i++)
@@ -1697,9 +1772,9 @@ rmdir /S /Q "{tempRoot}"
             .FirstOrDefault(i => devices.Items[i] is ComboBoxItem item && item.Tag is int index && index == _selectedInputDeviceIndex);
         devices.SelectedIndex = selected;
         soundPanel.Children.Add(devices);
-        soundPanel.Children.Add(new TextBlock { Text = "Выбранное устройство будет использоваться в следующих звонках.", Foreground = Brushes.Gray, FontSize = 10, Margin = new Thickness(0, 6, 0, 0) });
+        soundPanel.Children.Add(new TextBlock { Text = "Выбранное устройство будет использоваться в следующих звонках.", Foreground = Brushes.LightGray, FontSize = 11, Margin = new Thickness(0, 6, 0, 0) });
 
-        soundPanel.Children.Add(new TextBlock { Text = "ПРОВЕРКА МИКРОФОНА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.Gray, Margin = new Thickness(0, 22, 0, 8) });
+        soundPanel.Children.Add(new TextBlock { Text = "ПРОВЕРКА МИКРОФОНА", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.LightGray, Margin = new Thickness(0, 22, 0, 8) });
         var level = new ProgressBar { Height = 14, Minimum = 0, Maximum = 100, Value = 0 };
         soundPanel.Children.Add(level);
         var testStatus = new TextBlock { Text = "Нажми «Начать проверку» и произнеси несколько слов.", Foreground = Brushes.LightGray, FontSize = 11, Margin = new Thickness(0, 8, 0, 10) };
@@ -1766,10 +1841,9 @@ rmdir /S /Q "{tempRoot}"
 
         tabs.Items.Add(CreateStorageTab());
         var root = new DockPanel();
-        DockPanel.SetDock(tabs, Dock.Top);
-        root.Children.Add(tabs);
+
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(14, 0, 14, 14) };
-        var save = new Button { Content = "Сохранить", Padding = new Thickness(14, 7, 14, 7), IsDefault = true };
+        var save = new Button { Content = "Сохранить", Background = new SolidColorBrush(Color.FromRgb(88, 101, 242)), Padding = new Thickness(18, 10, 18, 10), IsDefault = true };
         var cancel = new Button { Content = "Отмена", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
         save.Click += (_, _) =>
         {
@@ -1817,6 +1891,7 @@ rmdir /S /Q "{tempRoot}"
         buttons.Children.Add(cancel);
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(buttons);
+        root.Children.Add(tabs);
         dialog.Content = root;
         dialog.Closed += (_, _) =>
         {
