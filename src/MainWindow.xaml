@@ -1,7 +1,7 @@
 <Window x:Class="KiriVoice.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="KIRI Voice" Height="820" Width="1180" MinHeight="680" MinWidth="980"
+        Title="KIRI Voice" Icon="Assets/kiri-donut-logo.ico" Height="820" Width="1180" MinHeight="680" MinWidth="980"
         WindowStartupLocation="CenterScreen" Background="#17131F" Foreground="#F2F3F5" FontFamily="Segoe UI">
     <Window.Resources>
         <SolidColorBrush x:Key="MutedBrush" Color="#BBA9C3"/>
