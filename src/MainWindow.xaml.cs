@@ -50,6 +50,12 @@ public partial class MainWindow : Window
         public HotkeyGesture Clone() => new(Modifiers, VirtualKey);
     }
 
+    private sealed class ScreenStreamState
+    {
+        public required BitmapImage Frame { get; set; }
+        public DateTime LastFrameUtc { get; set; }
+    }
+
     private sealed class HotkeySettings
     {
         public HotkeyGesture Microphone { get; set; } = new(HotkeyModControl | HotkeyModShift, 0x51);
@@ -97,8 +103,9 @@ public partial class MainWindow : Window
     private string _currentRoomHostId = "";
     private string _roomHostMode = "auto";
     private long _lastHostPingTicks;
-    private Window? _screenViewerWindow;
-    private Image? _screenViewerImage;
+    private readonly Dictionary<string, ScreenStreamState> _screenStreams = new(StringComparer.OrdinalIgnoreCase);
+    private DispatcherTimer? _screenStreamCleanupTimer;
+    private string _selectedScreenParticipantId = "";
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _speakingParticipants = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Border> _participantAvatarBorders = new(StringComparer.OrdinalIgnoreCase);
@@ -116,6 +123,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _screenStreamCleanupTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _screenStreamCleanupTimer.Tick += (_, _) => CleanupInactiveScreenStreams();
+        _screenStreamCleanupTimer.Start();
         AppVersionText.Text = $"KIRI Voice · Версия {typeof(App).Assembly.GetName().Version?.ToString(3)}";
         _hotkeySettings = LoadHotkeySettings();
         _profileName = LoadProfileName();
@@ -1008,6 +1018,7 @@ rmdir /S /Q "{tempRoot}"
                         _roomParticipants.Remove(text[6..]);
                         if (_currentRoomHostId == text[6..]) _currentRoomHostId = "";
                         _participantNames.Remove(text[6..]);
+                        RemoveScreenStream(text[6..]);
                         SetParticipantSpeaking(text[6..], false);
                         RefreshParticipants();
                         ConnectedServerStatusText.Text = $"Участников: {_roomParticipants.Count}";
@@ -1636,6 +1647,7 @@ rmdir /S /Q "{tempRoot}"
         DisconnectCallButton.Visibility = visibility;
         if (!visible)
         {
+            ClearScreenShareStreams();
             _isDeafened = false;
             _webrtc?.SetDeafened(false);
             _localVoiceChat?.SetDeafened(false);
@@ -1739,33 +1751,7 @@ rmdir /S /Q "{tempRoot}"
     {
         try
         {
-            if (_screenViewerWindow == null)
-            {
-                _screenViewerImage = new Image { Stretch = Stretch.Uniform };
-                var screenVolumeLabel = new TextBlock { Text = "Звук демонстрации: 100%", Foreground = Brushes.White, Margin = new Thickness(12, 8, 12, 0) };
-                var screenVolume = new Slider { Minimum = 0, Maximum = 300, Value = _webrtc?.GetRemoteSystemAudioVolume(participantId) ?? 100, Margin = new Thickness(12, 0, 12, 10), TickFrequency = 10 };
-                screenVolume.ValueChanged += (_, args) =>
-                {
-                    var value = (int)Math.Round(args.NewValue);
-                    _webrtc?.SetRemoteSystemAudioVolume(participantId, value);
-                    screenVolumeLabel.Text = "Звук демонстрации: " + value + "%";
-                };
-                var screenViewerLayout = new DockPanel();
-                DockPanel.SetDock(screenVolumeLabel, Dock.Top);
-                DockPanel.SetDock(screenVolume, Dock.Bottom);
-                screenViewerLayout.Children.Add(screenVolumeLabel);
-                screenViewerLayout.Children.Add(screenVolume);
-                screenViewerLayout.Children.Add(_screenViewerImage);
-                _screenViewerWindow = new Window
-                {
-                    Title = "Демонстрация экрана",
-                    Width = 900, Height = 560, MinWidth = 480, MinHeight = 300,
-                    Owner = this, Background = new SolidColorBrush(Color.FromRgb(12, 13, 16)),
-                    Content = screenViewerLayout
-                };
-                _screenViewerWindow.Closed += (_, _) => { _screenViewerWindow = null; _screenViewerImage = null; };
-                _screenViewerWindow.Show();
-            }
+            if (frame == null || frame.Length == 0) return;
             using var stream = new MemoryStream(frame);
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
@@ -1773,10 +1759,149 @@ rmdir /S /Q "{tempRoot}"
             bitmap.StreamSource = stream;
             bitmap.EndInit();
             bitmap.Freeze();
-            _screenViewerImage!.Source = bitmap;
-            _screenViewerWindow.Title = "Экран: " + (_participantNames.TryGetValue(participantId, out var name) ? name : participantId[..Math.Min(8, participantId.Length)]);
+
+            var isNewStream = !_screenStreams.TryGetValue(participantId, out var state);
+            if (isNewStream)
+            {
+                state = new ScreenStreamState { Frame = bitmap, LastFrameUtc = DateTime.UtcNow };
+                _screenStreams[participantId] = state;
+                if (string.IsNullOrEmpty(_selectedScreenParticipantId) ||
+                    !_screenStreams.ContainsKey(_selectedScreenParticipantId))
+                    _selectedScreenParticipantId = participantId;
+            }
+            else
+            {
+                state!.Frame = bitmap;
+                state.LastFrameUtc = DateTime.UtcNow;
+            }
+
+            if (isNewStream)
+            {
+                RefreshScreenShareStreams();
+                RefreshParticipants();
+            }
+            else if (_selectedScreenParticipantId.Equals(participantId, StringComparison.OrdinalIgnoreCase))
+                ScreenShareImage.Source = bitmap;
         }
         catch (Exception ex) { StatusText.Text = "Не удалось показать экран: " + ex.Message; }
+    }
+
+    private void RefreshScreenShareStreams()
+    {
+        var activeIds = _screenStreams.Keys
+            .OrderBy(id => _participantNames.TryGetValue(id, out var name) ? name : id, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+        if (activeIds.Count == 0)
+        {
+            _selectedScreenParticipantId = "";
+            ScreenShareViewerPanel.Visibility = Visibility.Collapsed;
+            ScreenShareImage.Source = null;
+            ScreenShareSwitchPanel.Visibility = Visibility.Collapsed;
+            Grid.SetColumn(ParticipantsScrollViewer, 0);
+            Grid.SetColumnSpan(ParticipantsScrollViewer, 2);
+            ParticipantsScrollViewer.Width = double.NaN;
+            ParticipantsScrollViewer.HorizontalAlignment = HorizontalAlignment.Stretch;
+            ParticipantsCenterPanel.Orientation = Orientation.Horizontal;
+            VoiceChatPanel.Height = 270;
+            return;
+        }
+
+        if (!activeIds.Contains(_selectedScreenParticipantId, StringComparer.OrdinalIgnoreCase))
+            _selectedScreenParticipantId = activeIds[0];
+
+        ScreenShareViewerPanel.Visibility = Visibility.Visible;
+        ScreenShareSwitchPanel.Visibility = activeIds.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetColumn(ParticipantsScrollViewer, 1);
+        Grid.SetColumnSpan(ParticipantsScrollViewer, 1);
+        ParticipantsScrollViewer.Width = 220;
+        ParticipantsScrollViewer.HorizontalAlignment = HorizontalAlignment.Center;
+        ParticipantsCenterPanel.Orientation = Orientation.Vertical;
+        VoiceChatPanel.Height = 470;
+        UpdateSelectedScreenShareDisplay();
+    }
+
+    private void PreviousScreenShareButton_Click(object sender, RoutedEventArgs e) => SwitchScreenShare(-1);
+
+    private void NextScreenShareButton_Click(object sender, RoutedEventArgs e) => SwitchScreenShare(1);
+
+    private void SwitchScreenShare(int direction)
+    {
+        var activeIds = _screenStreams.Keys
+            .OrderBy(id => _participantNames.TryGetValue(id, out var name) ? name : id, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        if (activeIds.Count < 2) return;
+
+        var currentIndex = activeIds.FindIndex(id =>
+            string.Equals(id, _selectedScreenParticipantId, StringComparison.OrdinalIgnoreCase));
+        if (currentIndex < 0) currentIndex = 0;
+        var nextIndex = (currentIndex + direction + activeIds.Count) % activeIds.Count;
+        _selectedScreenParticipantId = activeIds[nextIndex];
+        UpdateSelectedScreenShareDisplay();
+    }
+
+    private void UpdateSelectedScreenShareDisplay()
+    {
+        if (!_screenStreams.TryGetValue(_selectedScreenParticipantId, out var stream))
+            return;
+
+        var participantId = _selectedScreenParticipantId;
+        var displayName = _participantNames.TryGetValue(participantId, out var name)
+            ? name : participantId[..Math.Min(8, participantId.Length)];
+        ScreenShareTitleText.Text = "Экран: " + displayName;
+        ScreenShareImage.Source = stream.Frame;
+        var activeIds = _screenStreams.Keys
+            .OrderBy(id => _participantNames.TryGetValue(id, out var savedName) ? savedName : id, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        var selectedIndex = activeIds.FindIndex(id => string.Equals(id, participantId, StringComparison.OrdinalIgnoreCase));
+        ScreenShareStreamCountText.Text = $"{Math.Max(0, selectedIndex) + 1}/{activeIds.Count}";
+
+        var isLocalStream = participantId.Equals(_friendCode, StringComparison.OrdinalIgnoreCase);
+        ScreenShareVolumeSlider.IsEnabled = !isLocalStream && _webrtc != null;
+        ScreenShareVolumeSlider.Value = isLocalStream ? 100 : _webrtc?.GetRemoteSystemAudioVolume(participantId) ?? 100;
+        ScreenShareVolumeLabel.Text = "Звук демонстрации: " + (int)Math.Round(ScreenShareVolumeSlider.Value) + "%";
+    }
+
+    private void ScreenShareVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (string.IsNullOrEmpty(_selectedScreenParticipantId) ||
+            _selectedScreenParticipantId.Equals(_friendCode, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var value = (int)Math.Round(e.NewValue);
+        _webrtc?.SetRemoteSystemAudioVolume(_selectedScreenParticipantId, value);
+        if (ScreenShareVolumeLabel != null)
+            ScreenShareVolumeLabel.Text = "Звук демонстрации: " + value + "%";
+    }
+
+    private void CleanupInactiveScreenStreams()
+    {
+        var expired = _screenStreams
+            .Where(pair => DateTime.UtcNow - pair.Value.LastFrameUtc > TimeSpan.FromSeconds(3))
+            .Select(pair => pair.Key)
+            .ToArray();
+        if (expired.Length == 0) return;
+        foreach (var participantId in expired)
+            _screenStreams.Remove(participantId);
+        RefreshScreenShareStreams();
+        RefreshParticipants();
+    }
+
+    private void RemoveScreenStream(string participantId)
+    {
+        if (!_screenStreams.Remove(participantId)) return;
+        if (_selectedScreenParticipantId.Equals(participantId, StringComparison.OrdinalIgnoreCase))
+            _selectedScreenParticipantId = "";
+        RefreshScreenShareStreams();
+        RefreshParticipants();
+    }
+
+    private void ClearScreenShareStreams()
+    {
+        _screenStreams.Clear();
+        _selectedScreenParticipantId = "";
+        RefreshScreenShareStreams();
+        RefreshParticipants();
     }
 
     private void ScreenShareButton_Click(object sender, RoutedEventArgs e)
@@ -1918,6 +2043,7 @@ rmdir /S /Q "{tempRoot}"
     private void StartScreenShare()
     {
         if (_screenShareSource == null || _webrtc == null) return;
+        _selectedScreenParticipantId = _friendCode;
         var lastRelayFrameUtc = DateTime.MinValue;
         _screenShareTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         _screenShareTimer.Tick += (_, _) =>
@@ -1925,6 +2051,7 @@ rmdir /S /Q "{tempRoot}"
             try
             {
                 var bytes = ScreenCaptureService.CaptureJpeg(_screenShareSource);
+                ShowScreenFrame(_friendCode, bytes);
                 _webrtc?.SendScreenFrame(bytes);
                 if (_webrtc?.NeedsScreenRelay == true &&
                     DateTime.UtcNow - lastRelayFrameUtc >= TimeSpan.FromMilliseconds(450))
@@ -1955,6 +2082,7 @@ rmdir /S /Q "{tempRoot}"
         _screenShareTimer?.Stop();
         _screenShareTimer = null;
         _screenShareSource = null;
+        RemoveScreenStream(_friendCode);
         if (_systemAudioShareEnabled)
         {
             _webrtc?.StopSystemAudioCapture();
@@ -2539,8 +2667,9 @@ rmdir /S /Q "{tempRoot}"
             var displayName = _participantNames.TryGetValue(participant, out var savedName)
                 ? savedName : FindFriendName(participant) ?? participant[..Math.Min(8, participant.Length)];
             var speaking = _speakingParticipants.Contains(participant);
-            ParticipantsSidePanel.Children.Add(new TextBlock { Text = (speaking ? "●  " : "○  ") + displayName,
-                Foreground = speaking ? Brushes.LimeGreen : participant == _friendCode ? Brushes.LightGreen : Brushes.WhiteSmoke,
+            var sharingScreen = _screenStreams.ContainsKey(participant);
+            ParticipantsSidePanel.Children.Add(new TextBlock { Text = (speaking ? "●  " : "○  ") + displayName + (sharingScreen ? "  ·  📺" : ""),
+                Foreground = sharingScreen ? Brushes.LightSkyBlue : speaking ? Brushes.LimeGreen : participant == _friendCode ? Brushes.LightGreen : Brushes.WhiteSmoke,
                 FontSize = 11, Margin = new Thickness(0, 2, 0, 2) });
             var card = new Border { Background = new SolidColorBrush(Color.FromRgb(43, 48, 62)),
                 CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(8), Width = 140 };
@@ -2578,8 +2707,10 @@ rmdir /S /Q "{tempRoot}"
             stack.Children.Add(avatarBorder);
             stack.Children.Add(new TextBlock { Text = displayName, Foreground = Brushes.White, FontSize = 12,
                 Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
-            stack.Children.Add(new TextBlock { Text = participant == _friendCode ? (speaking ? "Вы говорите" : "Вы") : (speaking ? "Говорит" : "В комнате"),
-                Foreground = speaking ? Brushes.LimeGreen : Brushes.LightGreen, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center });
+            stack.Children.Add(new TextBlock { Text = sharingScreen ? "Демонстрирует экран" :
+                    participant == _friendCode ? (speaking ? "Вы говорите" : "Вы") : (speaking ? "Говорит" : "В комнате"),
+                Foreground = sharingScreen ? Brushes.LightSkyBlue : speaking ? Brushes.LimeGreen : Brushes.LightGreen,
+                FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center });
             if (participant != _friendCode)
             {
                 var addButton = new Button
@@ -2614,6 +2745,8 @@ rmdir /S /Q "{tempRoot}"
         _hotkeySource?.RemoveHook(HotkeyWindowProc);
         _hotkeySource = null;
         DisconnectButton_Click(this, new RoutedEventArgs());
+        _screenStreamCleanupTimer?.Stop();
+        _screenStreamCleanupTimer = null;
         try { _presenceSocket?.Abort(); } catch { }
         _presenceSocket?.Dispose();
         _presenceSocket = null;
