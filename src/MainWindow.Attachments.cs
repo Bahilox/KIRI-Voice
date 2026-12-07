@@ -21,9 +21,31 @@ public partial class MainWindow
     {
         var picker = new OpenFileDialog { Title = "Выбрать фото или файл", Filter = "Все файлы|*.*", CheckFileExists = true };
         if (picker.ShowDialog(this) != true) return;
+        SetPendingAttachment(picker.FileName);
+    }
+
+    private void ChatAttachment_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = !_sendingMessage && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void ChatAttachment_Drop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (_sendingMessage) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            var file = files.FirstOrDefault(File.Exists);
+            if (file != null) SetPendingAttachment(file);
+        }
+    }
+
+    private void SetPendingAttachment(string path)
+    {
         try
         {
-            var info = new FileInfo(picker.FileName);
+            var info = new FileInfo(path);
             _pendingAttachment = info.FullName;
             AttachmentNameText.Text = $"{info.Name} · {FormatFileSize(info.Length)}";
             AttachmentPreviewImage.Source = LoadAttachmentImage(info.FullName);
