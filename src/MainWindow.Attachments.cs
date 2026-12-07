@@ -14,14 +14,14 @@ using Microsoft.Win32;
 namespace KiriVoice;
 public partial class MainWindow
 {
-    private string? _pendingAttachment;
+    private readonly List<string> _pendingAttachments = new();
     private bool _sendingMessage;
 
     private void AttachFile_Click(object sender, RoutedEventArgs e)
     {
-        var picker = new OpenFileDialog { Title = "Выбрать фото или файл", Filter = "Все файлы|*.*", CheckFileExists = true };
+        var picker = new OpenFileDialog { Title = "Выбрать фото или файл", Filter = "Все файлы|*.*", CheckFileExists = true, Multiselect = true };
         if (picker.ShowDialog(this) != true) return;
-        SetPendingAttachment(picker.FileName);
+        foreach (var file in picker.FileNames) SetPendingAttachment(file);
     }
 
     private void ChatAttachment_DragOver(object sender, DragEventArgs e)
@@ -36,31 +36,42 @@ public partial class MainWindow
         if (_sendingMessage) return;
         if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
         {
-            var file = files.FirstOrDefault(File.Exists);
-            if (file != null) SetPendingAttachment(file);
+            foreach (var file in files.Where(File.Exists)) SetPendingAttachment(file);
         }
     }
 
     private void SetPendingAttachment(string path)
     {
+        if (_sendingMessage) return;
         try
         {
             var info = new FileInfo(path);
-            _pendingAttachment = info.FullName;
-            AttachmentNameText.Text = $"{info.Name} · {FormatFileSize(info.Length)}";
-            AttachmentPreviewImage.Source = LoadAttachmentImage(info.FullName);
-            AttachmentPreviewImage.Visibility = AttachmentPreviewImage.Source == null ? Visibility.Collapsed : Visibility.Visible;
-            AttachmentPreviewPanel.Visibility = Visibility.Visible;
+            if (!info.Exists) return;
+            if (!_pendingAttachments.Contains(info.FullName, StringComparer.OrdinalIgnoreCase))
+                _pendingAttachments.Add(info.FullName);
+            RefreshAttachmentPreviews();
         }
         catch (Exception ex) { StatusText.Text = "Не удалось прикрепить файл: " + ex.Message; }
     }
 
-    private void RemoveAttachment_Click(object sender, RoutedEventArgs e)
+    private void RefreshAttachmentPreviews()
     {
-        if (_sendingMessage) return;
-        _pendingAttachment = null;
-        AttachmentPreviewImage.Source = null;
-        AttachmentPreviewPanel.Visibility = Visibility.Collapsed;
+        AttachmentPreviewPanel.Children.Clear();
+        foreach (var path in _pendingAttachments)
+        {
+            var tile = new StackPanel { Width = 145, Margin = new Thickness(4) };
+            var preview = LoadAttachmentImage(path);
+            if (preview != null)
+                tile.Children.Add(new Image { Source = preview, Height = 65, Stretch = Stretch.Uniform });
+            else
+                tile.Children.Add(new TextBlock { Text = "Файл", Foreground = Brushes.LightGray });
+            tile.Children.Add(new TextBlock { Text = Path.GetFileName(path), Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = path });
+            var remove = new Button { Content = "✕ Убрать", IsEnabled = !_sendingMessage };
+            remove.Click += (_, _) => { if (!_sendingMessage) { _pendingAttachments.Remove(path); RefreshAttachmentPreviews(); } };
+            tile.Children.Add(remove);
+            AttachmentPreviewPanel.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(43,47,57)), CornerRadius = new CornerRadius(8), Padding = new Thickness(5), Margin = new Thickness(3), Child = tile });
+        }
+        AttachmentPreviewScroller.Visibility = _pendingAttachments.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void ChatInput_KeyDown(object sender, KeyEventArgs e)
@@ -73,12 +84,13 @@ public partial class MainWindow
     {
         if (_sendingMessage) return;
         var message = ChatInputBox.Text.Trim();
-        var file = _pendingAttachment;
-        if (message.Length == 0 && file == null) return;
+        var files = _pendingAttachments.ToArray();
+        if (message.Length == 0 && files.Length == 0) return;
         var socket = _relaySocket;
         if (socket?.State != WebSocketState.Open) { StatusText.Text = "Сначала подключись к комнате."; return; }
         if (message.Length > 4000) { StatusText.Text = "Максимум 4000 символов в сообщении."; return; }
         _sendingMessage = true;
+        RefreshAttachmentPreviews();
         SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = false;
         try
         {
@@ -88,18 +100,18 @@ public partial class MainWindow
                 AddChatMessage(_profileName, message);
                 ChatInputBox.Clear();
             }
-            if (file != null)
+            foreach (var file in files)
             {
                 await SendAttachmentAsync(socket, file);
-                _pendingAttachment = null;
-                AttachmentPreviewImage.Source = null;
-                AttachmentPreviewPanel.Visibility = Visibility.Collapsed;
+                _pendingAttachments.Remove(file);
+                RefreshAttachmentPreviews();
             }
         }
         catch (Exception ex) { StatusText.Text = "Не удалось отправить: " + ex.Message; }
         finally
         {
             _sendingMessage = false;
+            RefreshAttachmentPreviews();
             SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = true;
         }
     }
