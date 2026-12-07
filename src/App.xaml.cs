@@ -6,11 +6,14 @@ namespace KiriVoice;
 public partial class App : Application
 {
     private Mutex? _singleInstanceMutex;
+    private bool _ownsMutex;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         const string mutexName = @"Local\KIRI_Voice_Single_Instance";
         _singleInstanceMutex = new Mutex(true, mutexName, out bool createdNew);
+
+        _ownsMutex = createdNew;
 
         if (!createdNew)
         {
@@ -31,7 +34,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _singleInstanceMutex?.ReleaseMutex();
+        if (_ownsMutex) _singleInstanceMutex?.ReleaseMutex();
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
     }
