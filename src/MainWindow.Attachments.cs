@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
@@ -25,22 +25,14 @@ public partial class MainWindow
         foreach (var file in picker.FileNames) SetPendingAttachment(file);
     }
 
-    private void PasteScreenshotButton_Click(object sender, RoutedEventArgs e) => AddClipboardScreenshot();
-
-    private void AddClipboardScreenshot()
+    private void AddClipboardScreenshot(BitmapSource? clipboardImage = null)
     {
         try
         {
-            if (!Clipboard.ContainsImage())
-            {
-                StatusText.Text = "Сначала сделай скриншот через Win+Shift+S, затем нажми сюда или Ctrl+V.";
-                return;
-            }
-
-            var image = Clipboard.GetImage();
+            var image = clipboardImage ?? GetClipboardImage();
             if (image == null)
             {
-                StatusText.Text = "В буфере обмена нет изображения.";
+                StatusText.Text = "В буфере обмена не найдено изображение. Сделай скриншот через Win+Shift+S и нажми Ctrl+V.";
                 return;
             }
 
@@ -60,6 +52,118 @@ public partial class MainWindow
         {
             StatusText.Text = "Не удалось прикрепить скриншот: " + ex.Message;
         }
+    }
+
+    private static BitmapSource? GetClipboardImage()
+    {
+        IDataObject? clipboardData = null;
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                clipboardData = Clipboard.GetDataObject();
+                break;
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                if (attempt == 3) return null;
+                System.Threading.Thread.Sleep(50);
+            }
+            catch (InvalidOperationException)
+            {
+                if (attempt == 3) return null;
+                System.Threading.Thread.Sleep(50);
+            }
+        }
+
+        if (clipboardData != null)
+        {
+            string[] formats;
+            try { formats = clipboardData.GetFormats(true); }
+            catch { formats = Array.Empty<string>(); }
+
+            var preferredFormats = new[]
+            {
+                "PNG", "image/png", DataFormats.Bitmap, DataFormats.Dib, "DeviceIndependentBitmapV5"
+            };
+
+            foreach (var preferred in preferredFormats)
+            {
+                var format = formats.FirstOrDefault(item =>
+                    string.Equals(item, preferred, StringComparison.OrdinalIgnoreCase));
+                if (format == null) continue;
+
+                try
+                {
+                    var value = clipboardData.GetData(format, true);
+                    if (value is BitmapSource bitmapSource)
+                        return FreezeClipboardImage(bitmapSource);
+
+                    if (value is System.Drawing.Bitmap drawingBitmap)
+                    {
+                        using var png = new MemoryStream();
+                        drawingBitmap.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+                        var decoded = DecodeClipboardImage(png.ToArray());
+                        if (decoded != null) return decoded;
+                    }
+
+                    if (value is byte[] bytes)
+                    {
+                        var decoded = DecodeClipboardImage(bytes);
+                        if (decoded != null) return decoded;
+                    }
+
+                    if (value is MemoryStream memory)
+                    {
+                        var decoded = DecodeClipboardImage(memory.ToArray());
+                        if (decoded != null) return decoded;
+                    }
+
+                    if (value is Stream stream)
+                    {
+                        using var copy = new MemoryStream();
+                        stream.CopyTo(copy);
+                        var decoded = DecodeClipboardImage(copy.ToArray());
+                        if (decoded != null) return decoded;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        // WPF's native image conversion is a final fallback for clipboard providers
+        // that expose a DIB/DIBV5 format but do not expose PNG bytes.
+        try
+        {
+            var fallback = Clipboard.GetImage();
+            return fallback == null ? null : FreezeClipboardImage(fallback);
+        }
+        catch { return null; }
+    }
+
+    private static BitmapSource? DecodeClipboardImage(byte[] bytes)
+    {
+        if (bytes.Length == 0) return null;
+        try
+        {
+            using var stream = new MemoryStream(bytes, false);
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.StreamSource = stream;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
+        }
+        catch { return null; }
+    }
+
+    private static BitmapSource FreezeClipboardImage(BitmapSource image)
+    {
+        if (image.IsFrozen) return image;
+        var clone = image.Clone();
+        clone.Freeze();
+        return clone;
     }
 
     private void DeleteTemporaryAttachment(string path)
@@ -120,23 +224,23 @@ public partial class MainWindow
         AttachmentPreviewScroller.Visibility = _pendingAttachments.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void ChatInput_KeyDown(object sender, KeyEventArgs e)
+    private void ChatInput_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.V && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        var pressedKey = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (pressedKey == Key.V && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
-            try
+            var clipboardImage = GetClipboardImage();
+            if (clipboardImage != null)
             {
-                if (Clipboard.ContainsImage())
-                {
-                    e.Handled = true;
-                    AddClipboardScreenshot();
-                    return;
-                }
+                e.Handled = true;
+                AddClipboardScreenshot(clipboardImage);
+                return;
             }
-            catch { }
+            // If the clipboard contains text rather than an image, let the TextBox
+            // handle the standard Ctrl+V paste normally.
         }
 
-        if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+        if (pressedKey == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
         { e.Handled = true; SendChatButton_Click(sender, new RoutedEventArgs()); }
     }
 
@@ -170,7 +274,7 @@ public partial class MainWindow
         if (message.Length > 4000) { StatusText.Text = "Максимум 4000 символов в сообщении."; return; }
         _sendingMessage = true;
         RefreshAttachmentPreviews();
-        SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ScreenshotButton.IsEnabled = ChatInputBox.IsEnabled = false;
+        SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = false;
         try
         {
             if (message.Length > 0)
@@ -192,7 +296,7 @@ public partial class MainWindow
         {
             _sendingMessage = false;
             RefreshAttachmentPreviews();
-            SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ScreenshotButton.IsEnabled = ChatInputBox.IsEnabled = true;
+            SendMessageButton.IsEnabled = AttachFileButton.IsEnabled = ChatInputBox.IsEnabled = true;
         }
     }
 

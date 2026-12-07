@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
 
@@ -9,7 +9,7 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapGet("/", () => Results.Json(new
 {
     name = "KIRI Voice Relay",
-    version = "5.9.7",
+    version = "5.9.8",
     status = "online",
     protocol = "WebSocket",
     authentication = "room phrase hash + private friend code",
