@@ -70,7 +70,7 @@ jobs:
             enabled = $true
             channel = "stable"
             version = $version
-            releaseNotes = "KIRI Voice " + $version + ": добавлена прямая P2P-передача файлов через WebRTC DataChannel; Render передаёт только карточки и метаданные; содержимое передаётся напрямую после нажатия «Скачать»; при недоступности P2P файл не пересылается через сервер."
+            releaseNotes = "KIRI Voice " + $version + ": добавлена прямая P2P-передача файлов через WebRTC DataChannel; Render передаёт только карточки и метаданные; содержимое передаётся напрямую после нажатия «Скачать»; при недоступности P2P файл не пересылается через сервер. Исправлено отображение номера версии в окне приложения."
             downloadUrl = $download
             sha256 = $hash
             publishedAt = (Get-Date).ToUniversalTime().ToString("o")

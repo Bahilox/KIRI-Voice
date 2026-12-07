@@ -116,6 +116,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AppVersionText.Text = $"KIRI Voice · Версия {typeof(App).Assembly.GetName().Version?.ToString(3)}";
         _hotkeySettings = LoadHotkeySettings();
         _profileName = LoadProfileName();
         _friendCode = LoadOrCreateFriendCode();
