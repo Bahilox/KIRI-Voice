@@ -65,7 +65,7 @@ jobs:
             enabled = $true
             channel = "stable"
             version = $version
-            releaseNotes = "KIRI Voice 5.5: фото и файлы без ограничения размера, скрепка в поле ввода, предпросмотр вложений, папка Downloads и настройки хранилища."
+            releaseNotes = "KIRI Voice 5.9.2: новая единая иконка приложения, окна и ярлыка; остальные функции предыдущей версии сохранены."
             downloadUrl = $download
             sha256 = $hash
             publishedAt = (Get-Date).ToUniversalTime().ToString("o")
@@ -78,20 +78,45 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: KIRI Voice ${{ steps.version.outputs.version }}
           body: |
-            KIRI Voice 5.5 — фото и файлы в чате.
+            KIRI Voice 5.9.2
 
-            - Единая тёмная тема настроек, контрастный текст, круглая аватарка в профиле настроек.
-            - Размер вложения до отправки и независимая громкость демонстрации экрана.
-            - Несколько файлов и фотографий через скрепку или перетаскивание, отдельное удаление и предпросмотр каждого вложения.
-            - Передача файлов без ограничения размера с проверкой SHA-256.
-            - Проверка свободного места до и во время загрузки, удаление недокачанного файла при нехватке места.
-            - Фото в чате; карточки остальных файлов с кнопкой открытия папки.
-            - Папка Downloads рядом с приложением и вкладка «Хранилище» в настройках.
-            - Enter отправляет сообщение, Shift+Enter переносит строку.
-            - Для вложений нужны обновлённый relay и совместимая версия у получателей.
-            - Вложения доставляются подключённым участникам комнаты; офлайн-доставки нет.
+            - Одна и та же иконка из предоставленного PNG используется приложением, окном и ярлыком.
+            - Прозрачный фон и исходный дизайн пончика сохранены.
+            - Функции KIRI Voice 5.9.1 сохранены.
           draft: false
           prerelease: false
           files: |
             KIRI-Voice-win-x64.zip
             latest.json
+      - name: Keep only the newest release and tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+          $repo = $env:GITHUB_REPOSITORY
+          $currentTag = $env:CURRENT_TAG
+
+          $releases = @(Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases?per_page=100")
+          foreach ($release in $releases) {
+            if ($release.tag_name -ne $currentTag) {
+              Invoke-RestMethod -Method Delete -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/$($release.id)" | Out-Null
+            }
+          }
+
+          $tags = @(Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/git/matching-refs/tags/")
+          foreach ($tag in $tags) {
+            $tagName = $tag.ref.Substring("refs/tags/".Length)
+            if ($tagName -ne $currentTag) {
+              $encodedTag = [Uri]::EscapeDataString($tagName)
+              Invoke-RestMethod -Method Delete -Headers $headers -Uri "https://api.github.com/repos/$repo/git/refs/tags/$encodedTag" | Out-Null
+            }
+          }
+
+          Write-Host "Kept $currentTag and removed all older releases and tags."
