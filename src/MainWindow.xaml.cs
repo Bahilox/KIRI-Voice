@@ -477,6 +477,7 @@ rmdir /S /Q "{tempRoot}"
                 VoiceRoomTitleText.Text = "Голосовая связь подключена";
                 VoiceRoomSubtitleText.Text = displayName;
                 ChatRoomNameText.Text = displayName;
+                LoadRoomHistory(roomId);
                 ConnectedServerStatusText.Text = "Подключено · ожидаем участников";
                 PeerNameText.Text = $"Комната: {displayName}";
                 PeerDetailsText.Text = $"Сервер сигнализации: {serverUri.Host}";
@@ -1988,7 +1989,7 @@ rmdir /S /Q "{tempRoot}"
     {
         e.Handled = true;
         if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
-            await OfferChatFilesAsync(paths);
+            QueueChatFiles(paths);
         else await OfferImageDataAsync(e.Data);
     }
 
@@ -1997,7 +1998,7 @@ rmdir /S /Q "{tempRoot}"
         if (e.DataObject.GetDataPresent(DataFormats.Bitmap) || e.DataObject.GetDataPresent(DataFormats.FileDrop))
         {
             e.CancelCommand();
-            if (e.DataObject.GetData(DataFormats.FileDrop) is string[] files) await OfferChatFilesAsync(files);
+            if (e.DataObject.GetData(DataFormats.FileDrop) is string[] files) QueueChatFiles(files);
             else await OfferImageDataAsync(e.DataObject);
         }
     }
@@ -2027,7 +2028,7 @@ rmdir /S /Q "{tempRoot}"
                 await using (var output = File.Create(path)) await response.Content.CopyToAsync(output);
             }
             else return;
-            await OfferChatFilesAsync(new[] { path });
+            QueueChatFiles(new[] { path });
         }
         catch (Exception ex) { StatusText.Text = "Не удалось прикрепить изображение: " + ex.Message; }
     }
@@ -2035,7 +2036,40 @@ rmdir /S /Q "{tempRoot}"
     private async void ChatFiles_Pick(object sender, RoutedEventArgs e)
     {
         var picker = new OpenFileDialog { Multiselect = true, Title = "Прикрепить файлы" };
-        if (picker.ShowDialog(this) == true) await OfferChatFilesAsync(picker.FileNames);
+        if (picker.ShowDialog(this) == true) QueueChatFiles(picker.FileNames);
+    }
+
+    private readonly List<string> _pendingChatFiles = new();
+    private void QueueChatFiles(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+            if (File.Exists(path) && !_pendingChatFiles.Contains(path)) _pendingChatFiles.Add(path);
+        RefreshPendingAttachments();
+    }
+
+    private void RefreshPendingAttachments()
+    {
+        PendingAttachmentsPanel.Children.Clear();
+        foreach (var path in _pendingChatFiles.ToArray())
+        {
+            var tile = new StackPanel { Width = 135, Margin = new Thickness(4) };
+            try
+            {
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.DecodePixelWidth = 120;
+                image.UriSource = new Uri(path, UriKind.Absolute);
+                image.EndInit();
+                tile.Children.Add(new Image { Source = image, Height = 65, Stretch = Stretch.Uniform });
+            }
+            catch { }
+            tile.Children.Add(new TextBlock { Text = Path.GetFileName(path), Foreground = Brushes.WhiteSmoke, TextTrimming = TextTrimming.CharacterEllipsis });
+            var remove = new Button { Content = "× Удалить" };
+            remove.Click += (_, _) => { _pendingChatFiles.Remove(path); RefreshPendingAttachments(); };
+            tile.Children.Add(remove);
+            PendingAttachmentsPanel.Children.Add(tile);
+        }
     }
 
     private async Task OfferChatFilesAsync(string[] paths)
@@ -2236,6 +2270,17 @@ rmdir /S /Q "{tempRoot}"
 
     private async void SendChatButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_pendingChatFiles.Count > 0)
+        {
+            if (_webrtc?.FilePeers.Length > 0)
+            {
+                var files = _pendingChatFiles.ToArray();
+                _pendingChatFiles.Clear();
+                RefreshPendingAttachments();
+                await OfferChatFilesAsync(files);
+            }
+            else { StatusText.Text = "Нет прямого соединения для отправки вложений."; return; }
+        }
         var message = ChatInputBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(message)) return;
         if (_relaySocket?.State != WebSocketState.Open) { StatusText.Text = "Сначала подключись к голосовой комнате."; return; }
@@ -2253,8 +2298,38 @@ rmdir /S /Q "{tempRoot}"
         finally { _relaySendLock.Release(); }
     }
 
+    private string? _chatHistoryPath;
+    private bool _restoringHistory;
+    private sealed record SavedChatMessage(string Sender, string Message);
+    private void LoadRoomHistory(string roomId)
+    {
+        ChatMessagesPanel.Children.Clear();
+        _fileSources.Clear();
+        _chatHistoryPath = null;
+        try
+        {
+            var folder = Path.Combine(FileTransferStorage.Root, "History");
+            Directory.CreateDirectory(folder);
+            _chatHistoryPath = Path.Combine(folder, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(roomId))) + ".jsonl");
+            if (!File.Exists(_chatHistoryPath)) return;
+            _restoringHistory = true;
+            foreach (var line in File.ReadLines(_chatHistoryPath))
+            {
+                try { var item = JsonSerializer.Deserialize<SavedChatMessage>(line); if (item != null) AddChatMessage(item.Sender, item.Message); }
+                catch (JsonException) { }
+            }
+        }
+        catch (Exception ex) { StatusText.Text = "Ошибка истории: " + ex.Message; }
+        finally { _restoringHistory = false; }
+    }
+
     private void AddChatMessage(string sender, string message)
     {
+        if (!_restoringHistory && _chatHistoryPath != null)
+        {
+            try { File.AppendAllText(_chatHistoryPath, JsonSerializer.Serialize(new SavedChatMessage(sender, message)) + Environment.NewLine); }
+            catch (Exception ex) { StatusText.Text = "Ошибка сохранения истории: " + ex.Message; }
+        }
         var block = new Border { Background = new SolidColorBrush(Color.FromRgb(43, 47, 57)),
             CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 5) };
         var stack = new StackPanel();
