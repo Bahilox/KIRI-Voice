@@ -79,6 +79,7 @@ public static class ScreenCaptureService
                     throw new InvalidOperationException("Не удалось захватить выбранное окно или экран.");
             }
 
+            DrawCapturedCursor(memoryDc, source);
             var info = new BITMAPINFO
             {
                 bmiHeader = new BITMAPINFOHEADER
@@ -117,6 +118,54 @@ public static class ScreenCaptureService
         }
     }
 
+    private static void DrawCapturedCursor(IntPtr targetDc, ScreenShareSource source)
+    {
+        var cursor = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (!GetCursorInfo(ref cursor) || (cursor.flags & CURSOR_SHOWING) == 0 || cursor.hCursor == IntPtr.Zero)
+            return;
+
+        var localX = cursor.ptScreenPos.X - source.X;
+        var localY = cursor.ptScreenPos.Y - source.Y;
+        if (localX < 0 || localY < 0 || localX >= source.Width || localY >= source.Height)
+            return;
+
+        if (!GetIconInfo(cursor.hCursor, out var iconInfo)) return;
+        try
+        {
+            DrawIconEx(targetDc, localX - (int)iconInfo.xHotspot, localY - (int)iconInfo.yHotspot,
+                cursor.hCursor, 0, 0, 0, IntPtr.Zero, DI_NORMAL);
+        }
+        finally
+        {
+            if (iconInfo.hbmMask != IntPtr.Zero) DeleteObject(iconInfo.hbmMask);
+            if (iconInfo.hbmColor != IntPtr.Zero) DeleteObject(iconInfo.hbmColor);
+        }
+    }
+
+    private const uint CURSOR_SHOWING = 0x00000001;
+    private const uint DI_NORMAL = 0x0003;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO
+    {
+        public int cbSize;
+        public uint flags;
+        public IntPtr hCursor;
+        public POINT ptScreenPos;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ICONINFO
+    {
+        [MarshalAs(UnmanagedType.Bool)] public bool fIcon;
+        public uint xHotspot;
+        public uint yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
     private static byte[] EncodeJpeg(BitmapSource frame)
     {
         foreach (var quality in new[] { 58, 48, 38, 28, 20 })
@@ -175,6 +224,9 @@ public static class ScreenCaptureService
     private struct BITMAPINFO { public BITMAPINFOHEADER bmiHeader; public uint bmiColors; }
 
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO cursorInfo);
+    [DllImport("user32.dll")] private static extern bool GetIconInfo(IntPtr icon, out ICONINFO iconInfo);
+    [DllImport("user32.dll")] private static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr hIcon, int width, int height, uint step, IntPtr flickerFreeDraw, uint flags);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);

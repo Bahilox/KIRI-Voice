@@ -106,6 +106,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, ScreenStreamState> _screenStreams = new(StringComparer.OrdinalIgnoreCase);
     private DispatcherTimer? _screenStreamCleanupTimer;
     private string _selectedScreenParticipantId = "";
+    private Window? _screenShareFullscreenWindow;
+    private Image? _screenShareFullscreenImage;
     private readonly HashSet<string> _roomParticipants = new(StringComparer.OrdinalIgnoreCase);
     private DispatcherTimer? _aloneRoomTimer;
     private DateTime? _aloneRoomSinceUtc;
@@ -737,8 +739,10 @@ rmdir /S /Q "{tempRoot}"
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
             _voiceChat = new VoiceChatService(SendVoiceRelayAudioAsync, _selectedInputDeviceIndex, _selectedOutputDeviceIndex);
             _voiceChat.StatusChanged += message => Dispatcher.BeginInvoke(new Action(() => StatusText.Text = message));
+            _voiceChat.SpeakingChanged += (participantId, speaking) =>
+                Dispatcher.BeginInvoke(new Action(() => SetParticipantSpeaking(string.IsNullOrWhiteSpace(participantId) ? _friendCode : participantId, speaking)));
             _webrtc.SpeakingChanged += (participantId, speaking) =>
-                Dispatcher.BeginInvoke(new Action(() => SetParticipantSpeaking(participantId, speaking)));
+                Dispatcher.BeginInvoke(new Action(() => SetParticipantSpeaking(string.IsNullOrWhiteSpace(participantId) ? _friendCode : participantId, speaking)));
             _webrtc.FileDataReceived += HandleP2PFileData;
             _webrtc.ScreenFrameReceived += (participantId, frame) =>
                 Dispatcher.BeginInvoke(new Action(() => ShowScreenFrame(participantId, frame)));
@@ -784,6 +788,11 @@ rmdir /S /Q "{tempRoot}"
             });
             StartHostQualityMonitor();
             _ = ReceiveRelayMessagesAsync(socket);
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_microphoneEnabled)
+                    MicrophoneButton_Click(this, new RoutedEventArgs());
+            }));
         }
         catch (Exception ex)
         {
@@ -1942,6 +1951,8 @@ var chatLabel = _unreadDirectMessages.TryGetValue(friend.Id, out var unread) && 
                 MicrophoneButton.Content = "Микрофон: выкл.";
             }
             SetVoiceUiVisibility(count > 0);
+            if (count > 0 && !_microphoneEnabled)
+                MicrophoneButton_Click(this, new RoutedEventArgs());
         }));
     }
 
@@ -2054,6 +2065,42 @@ var chatLabel = _unreadDirectMessages.TryGetValue(friend.Id, out var unread) && 
         };
     }
 
+    private void ScreenShareExpandButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_screenShareFullscreenWindow is { IsVisible: true })
+        {
+            _screenShareFullscreenWindow.Activate();
+            return;
+        }
+
+        var image = new Image { Stretch = Stretch.Uniform, Source = ScreenShareImage.Source };
+        var viewer = new Window
+        {
+            Title = "KIRI Voice — демонстрация экрана",
+            WindowStyle = WindowStyle.None,
+            WindowState = WindowState.Maximized,
+            Background = Brushes.Black,
+            Content = image,
+            Topmost = false
+        };
+        _screenShareFullscreenWindow = viewer;
+        _screenShareFullscreenImage = image;
+        viewer.KeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Escape || args.Key == Key.F11) viewer.Close();
+        };
+        viewer.MouseLeftButtonDown += (_, args) =>
+        {
+            if (args.ClickCount == 2) viewer.Close();
+        };
+        viewer.Closed += (_, _) =>
+        {
+            _screenShareFullscreenWindow = null;
+            _screenShareFullscreenImage = null;
+        };
+        viewer.Show();
+        viewer.Activate();
+    }
     private void ShowScreenFrame(string participantId, byte[] frame)
     {
         try
@@ -2082,6 +2129,9 @@ var chatLabel = _unreadDirectMessages.TryGetValue(friend.Id, out var unread) && 
                 state.LastFrameUtc = DateTime.UtcNow;
             }
 
+            if (_screenShareFullscreenImage != null)
+                _screenShareFullscreenImage.Source = bitmap;
+
             if (isNewStream)
             {
                 RefreshScreenShareStreams();
@@ -2104,6 +2154,7 @@ var chatLabel = _unreadDirectMessages.TryGetValue(friend.Id, out var unread) && 
             _selectedScreenParticipantId = "";
             ScreenShareViewerPanel.Visibility = Visibility.Collapsed;
             ScreenShareImage.Source = null;
+            _screenShareFullscreenWindow?.Close();
             ScreenShareSwitchPanel.Visibility = Visibility.Collapsed;
             Grid.SetColumn(ParticipantsScrollViewer, 0);
             Grid.SetColumnSpan(ParticipantsScrollViewer, 2);
@@ -2156,6 +2207,8 @@ var chatLabel = _unreadDirectMessages.TryGetValue(friend.Id, out var unread) && 
         var displayName = GetParticipantDisplayName(participantId);
         ScreenShareTitleText.Text = "Экран: " + displayName;
         ScreenShareImage.Source = stream.Frame;
+        if (_screenShareFullscreenImage != null)
+            _screenShareFullscreenImage.Source = stream.Frame;
         var activeIds = _screenStreams.Keys
             .OrderBy(GetParticipantDisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();

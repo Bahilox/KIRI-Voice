@@ -27,6 +27,9 @@ Pushes to main build a Windows x64 self-contained ZIP and publish a GitHub Relea
 - Participant profiles and avatars; avatars are synchronized to users joining an active room.
 - Friend names always come from each person's own profile; local renaming of another person is not available. Profile-name changes update saved friend cards and chat labels.
 - Automatically disconnect a voice room after 15 minutes when only one participant remains; the countdown resets when another participant joins.
+- The microphone starts enabled automatically when joining a voice room.
+- Screen sharing includes the mouse cursor and can be expanded into a borderless full-screen viewer (Esc or double-click to close).
+- Green avatar outlines indicate detected speech, including when audio uses the room relay.
 - Per-participant playback gain from 0% to 300%.
 - Screen/window sharing through WebRTC DataChannels, with local preview cards.
 - Optional system-audio loopback sharing through a WebRTC DataChannel.

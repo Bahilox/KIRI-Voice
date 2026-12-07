@@ -26,6 +26,11 @@ public sealed class VoiceChatService : IAsyncDisposable
     private bool _recording;
 
     public event Action<string>? StatusChanged;
+    public event Action<string, bool>? SpeakingChanged;
+    private readonly Dictionary<string, (int Voice, int Silence, bool Speaking)> _voiceStates = new(StringComparer.OrdinalIgnoreCase);
+    private int _localVoiceFrames;
+    private int _localSilenceFrames;
+    private bool _localSpeaking;
 
     public VoiceChatService(Func<byte[], Task> sendAudio, int inputDeviceIndex = -1, int outputDeviceIndex = -1)
     {
@@ -48,6 +53,40 @@ public sealed class VoiceChatService : IAsyncDisposable
         _senderTask = SendAudioLoopAsync(_cts.Token);
     }
 
+    private static bool DetectVoice(byte[] audio)
+    {
+        if (audio.Length < 2 || audio.Length % 2 != 0) return false;
+        double sum = 0;
+        var count = audio.Length / 2;
+        for (var i = 0; i < count; i++)
+        {
+            var sample = BitConverter.ToInt16(audio, i * 2);
+            sum += (double)sample * sample;
+        }
+        return Math.Sqrt(sum / count) > 420;
+    }
+
+    private void UpdateVoiceActivity(string participantId, bool voiceDetected, bool local)
+    {
+        if (local)
+        {
+            if (voiceDetected) { _localVoiceFrames++; _localSilenceFrames = 0; }
+            else { _localSilenceFrames++; _localVoiceFrames = 0; }
+            var next = _localSpeaking ? _localSilenceFrames < 8 : _localVoiceFrames >= 2;
+            if (next != _localSpeaking)
+            {
+                _localSpeaking = next;
+                SpeakingChanged?.Invoke(participantId, next);
+            }
+            return;
+        }
+        var state = _voiceStates.TryGetValue(participantId, out var current) ? current : (Voice: 0, Silence: 0, Speaking: false);
+        var voices = voiceDetected ? state.Voice + 1 : 0;
+        var silences = voiceDetected ? 0 : state.Silence + 1;
+        var speaking = state.Speaking ? silences < 9 : voices >= 3;
+        _voiceStates[participantId] = (voices, silences, speaking);
+        if (speaking != state.Speaking) SpeakingChanged?.Invoke(participantId, speaking);
+    }
     public void StartMicrophone()
     {
         if (_disposed || _recording) return;
@@ -91,6 +130,7 @@ public sealed class VoiceChatService : IAsyncDisposable
 
         try
         {
+            UpdateVoiceActivity(senderId, DetectVoice(audio), false);
             RemotePlayback playback;
             int volume;
             lock (_playbackLock)
@@ -136,6 +176,7 @@ public sealed class VoiceChatService : IAsyncDisposable
             return;
         var packet = new byte[e.BytesRecorded];
         Buffer.BlockCopy(e.Buffer, 0, packet, 0, e.BytesRecorded);
+        UpdateVoiceActivity("", DetectVoice(packet), true);
         _outgoing.Writer.TryWrite(packet);
     }
 
