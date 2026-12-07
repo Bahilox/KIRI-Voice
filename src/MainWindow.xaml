@@ -223,11 +223,9 @@
                     </ScrollViewer>
                     <Border Grid.Row="1" Margin="0,8,0,0" Background="#30323A" CornerRadius="16" Padding="8">
                         <StackPanel>
-                            <DockPanel x:Name="AttachmentPreviewPanel" Visibility="Collapsed" Margin="8,4,8,8">
-                                <Button DockPanel.Dock="Right" Content="✕" Click="RemoveAttachment_Click" Style="{StaticResource ControlButton}" Width="32" Height="32" ToolTip="Убрать вложение"/>
-                                <Image x:Name="AttachmentPreviewImage" Width="56" Height="48" Stretch="Uniform" Margin="0,0,8,0"/>
-                                <TextBlock x:Name="AttachmentNameText" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                            </DockPanel>
+                            <ScrollViewer x:Name="AttachmentPreviewScroller" Visibility="Collapsed" MaxHeight="180" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <WrapPanel x:Name="AttachmentPreviewPanel" Margin="4"/>
+                            </ScrollViewer>
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
                                 <Button x:Name="AttachFileButton" Content="&#xE723;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource ControlButton}" Width="36" Height="36" ToolTip="Прикрепить фото или файл" Click="AttachFile_Click"/>
@@ -242,7 +240,7 @@
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock x:Name="StatusText" Text="Добавь друга или подключись по кодовому слову." Foreground="#A1A6B3" FontSize="10" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.3" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="KIRI Voice  ·  версия 5.4" Foreground="#686B75" FontSize="10" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
         </Grid>
