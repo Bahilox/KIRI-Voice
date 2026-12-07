@@ -377,12 +377,13 @@
                         <ComboBoxItem Content="Шумное помещение"/>
                     </ComboBox>
                     <CheckBox x:Name="NoiseSuppressionCheck" Content="Шумоподавление" IsChecked="True" Foreground="#F3E6F7" Margin="0,10,0,2" Checked="NoiseSuppression_Changed" Unchecked="NoiseSuppression_Changed"/>
+<TextBlock Text="{Binding ElementName=NoiseStrengthSlider, Path=Value, StringFormat={}{0:0}%}" Foreground="#F3E6F7"/><Slider x:Name="NoiseStrengthSlider" Style="{StaticResource MicSlider}" Minimum="0" Maximum="100" Value="65" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="NoiseStrength_Changed"/>
                     <TextBlock Text="Устройство вывода" Style="{StaticResource PopupLabel}"/>
                     <ComboBox x:Name="OutputDeviceCombo" Style="{StaticResource PopupCombo}" SelectionChanged="AudioDeviceCombo_SelectionChanged"/>
                     <TextBlock Text="Громкость микрофона" Style="{StaticResource PopupLabel}"/>
                     <Slider x:Name="MicVolumeSlider" Style="{StaticResource MicSlider}" Minimum="0" Maximum="200" Value="100" TickFrequency="10" ValueChanged="AudioSlider_ValueChanged"/>
                     <TextBlock Text="Входная чувствительность" Style="{StaticResource PopupLabel}"/>
-                    <Slider x:Name="MicSensitivitySlider" Style="{StaticResource MicSlider}" Minimum="0" Maximum="100" Value="45" TickFrequency="5" ValueChanged="AudioSlider_ValueChanged"/>
+                    <ProgressBar x:Name="MicLevelMeter" Height="6" Minimum="0" Maximum="100" Foreground="#27A65D" Background="#493453"/><Slider x:Name="MicSensitivitySlider" Style="{StaticResource MicSlider}" Minimum="0" Maximum="100" Value="45" TickFrequency="5" ValueChanged="AudioSlider_ValueChanged"/>
                     <TextBlock Text="Громкость звука" Style="{StaticResource PopupLabel}"/>
                     <Slider x:Name="OutputVolumeSlider" Style="{StaticResource MicSlider}" Minimum="0" Maximum="200" Value="100" TickFrequency="10" ValueChanged="AudioSlider_ValueChanged"/>
                 </StackPanel>

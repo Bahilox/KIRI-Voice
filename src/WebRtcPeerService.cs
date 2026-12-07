@@ -37,7 +37,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
     private volatile bool _microphoneEnabled;
     private volatile bool _deafened;
     public int InputGainPercent { get; set; } = 100;
-    public bool NoiseSuppressionEnabled { get; set; } = true;
+    public bool NoiseSuppressionEnabled { get; set; } = true; public int NoiseStrength { get; set; } = 65;
     private readonly AudioNoiseSuppressor _noiseSuppressor = new();
     public int OutputVolumePercent { get; set; } = 100;
     public double VoiceActivityThreshold { get; set; } = 420;
@@ -128,7 +128,7 @@ public sealed class WebRtcPeerService : IAsyncDisposable
             if (peer.Format != null)
             {
                 var pcm = encoder.DecodeAudio(sample, peer.Format.Value);
-                                if (NoiseSuppressionEnabled) _noiseSuppressor.Process(pcm);
+                                if (NoiseSuppressionEnabled) _noiseSuppressor.Process(pcm, NoiseStrength);
 var gain = Math.Clamp(InputGainPercent, 0, 200) / 100.0;
                 if (NoiseSuppressionEnabled || Math.Abs(gain - 1.0) > 0.001)
                 {

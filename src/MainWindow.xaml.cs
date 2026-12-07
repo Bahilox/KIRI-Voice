@@ -140,7 +140,7 @@ public partial class MainWindow : Window
         _selectedInputDeviceIndex = LoadInputDeviceIndex();
         _selectedOutputDeviceIndex = LoadOutputDeviceIndex();
         InitializeAudioPopup();
-        NoiseSuppressionCheck.IsChecked = LoadNoiseSuppressionSetting();
+        NoiseSuppressionCheck.IsChecked = LoadNoiseSuppressionSetting(); NoiseStrengthSlider.Value = LoadNoiseStrength(); MicSettingsPopup.Opened += (_,_) => StartNoiseMeter(); MicSettingsPopup.Closed += (_,_) => StopNoiseMeter();
         _myAvatarBytes = LoadAvatarBytes();
         _friends.AddRange(LoadFriends());
         var normalizedFriendNames = false;
@@ -749,7 +749,7 @@ rmdir /S /Q "{tempRoot}"
             _webrtc = new WebRtcPeerService(_friendCode, SendWebRtcSignalAsync, _selectedInputDeviceIndex, _selectedOutputDeviceIndex);
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
             _voiceChat = new VoiceChatService(SendVoiceRelayAudioAsync, _selectedInputDeviceIndex, _selectedOutputDeviceIndex);
-            _voiceChat.StatusChanged += message => Dispatcher.BeginInvoke(new Action(() => StatusText.Text = message));
+            ApplyNoiseSettings(); _voiceChat.StatusChanged += message => Dispatcher.BeginInvoke(new Action(() => StatusText.Text = message));
             _voiceChat.SpeakingChanged += (participantId, speaking) =>
                 Dispatcher.BeginInvoke(new Action(() => SetParticipantSpeaking(string.IsNullOrWhiteSpace(participantId) ? _friendCode : participantId, speaking)));
             _webrtc.SpeakingChanged += (participantId, speaking) =>
@@ -2091,7 +2091,7 @@ var chatLabel = _unreadDirectMessages.TryGetValue(friend.Id, out var unread) && 
     private void NoiseSuppression_Changed(object sender, RoutedEventArgs e)
     {
         if (!IsInitialized || NoiseSuppressionCheck == null) return;
-        var enabled = NoiseSuppressionCheck.IsChecked == true;
+        var enabled = NoiseSuppressionCheck.IsChecked == true; ApplyNoiseSettings();
         if (_webrtc != null) _webrtc.NoiseSuppressionEnabled = enabled;
         if (_voiceChat != null) _voiceChat.NoiseSuppressionEnabled = enabled;
         try

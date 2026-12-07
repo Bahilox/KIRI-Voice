@@ -5,7 +5,7 @@ internal sealed class AudioNoiseSuppressor
     private double _noiseFloor = 180;
     private double _gain = 1.0;
 
-    public void Process(short[] samples)
+    public void Process(short[] samples, int strength)
     {
         if (samples.Length == 0) return;
         double energy = 0;
@@ -17,7 +17,7 @@ internal sealed class AudioNoiseSuppressor
             _noiseFloor = Math.Clamp(_noiseFloor * 0.96 + rms * 0.04, 80, 1800);
 
         var threshold = Math.Clamp(_noiseFloor * 2.4, 260, 1250);
-        var targetGain = rms < threshold ? 0.22 : 1.0;
+        var targetGain = rms < threshold ? 1.0 - 0.98 * Math.Clamp(strength, 0, 100) / 100.0 : 1.0;
         var frameGain = targetGain < _gain ? 0.45 : 0.12;
 
         for (var i = 0; i < samples.Length; i++)
