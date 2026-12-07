@@ -267,6 +267,8 @@ public sealed class WebRtcPeerService : IAsyncDisposable
         }
     }
 
+    public string[] FilePeers => _peers.Where(p => p.Value.FileChannel?.IsOpened == true).Select(p => p.Key).ToArray();
+
     public bool SendFilePacket(string remoteId, byte[] packet)
     {
         if (packet.Length > 32 * 1024 || !_peers.TryGetValue(remoteId, out var peer) || peer.FileChannel?.IsOpened != true) return false;
