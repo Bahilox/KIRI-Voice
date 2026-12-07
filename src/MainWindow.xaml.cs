@@ -32,6 +32,8 @@ public partial class MainWindow : Window
     private string? _availableUpdateVersion;
     private string? _availableUpdateUrl;
     private string? _availableUpdateDigest;
+    private DispatcherTimer? _updateCheckTimer;
+    private string? _dismissedUpdateVersion;
     private readonly List<FriendContact> _friends = new();
     private readonly Dictionary<string, string> _participantNames = new(StringComparer.OrdinalIgnoreCase);
     private VoiceChatService? _voiceChat;
@@ -86,6 +88,9 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             await CheckForUpdatesAsync();
+            _updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(15) };
+            _updateCheckTimer.Tick += async (_, _) => await CheckForUpdatesAsync();
+            _updateCheckTimer.Start();
             await ConnectPresenceAsync();
         };
     }
@@ -97,14 +102,24 @@ public partial class MainWindow : Window
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("KIRI-Voice-Updater");
+            http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
             var json = await http.GetStringAsync("https://api.github.com/repos/Bahilox/KIRI-Voice/releases/latest");
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             var remoteVersionText = (root.GetProperty("tag_name").GetString() ?? "").TrimStart('v', 'V');
-            if (!Version.TryParse(remoteVersionText, out var remoteVersion)) return;
+            if (!Version.TryParse(remoteVersionText, out var parsedRemoteVersion)) return;
 
-            var currentVersion = typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0);
+            // Normalize short tags such as 5.9 to four components before comparing
+            // against AssemblyVersion values such as 5.8.0.0.
+            var remoteVersion = new Version(parsedRemoteVersion.Major, parsedRemoteVersion.Minor,
+                Math.Max(0, parsedRemoteVersion.Build), Math.Max(0, parsedRemoteVersion.Revision));
+            var assemblyVersion = typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0, 0, 0);
+            var currentVersion = new Version(assemblyVersion.Major, assemblyVersion.Minor,
+                Math.Max(0, assemblyVersion.Build), Math.Max(0, assemblyVersion.Revision));
             if (remoteVersion <= currentVersion) return;
+            if (string.Equals(_dismissedUpdateVersion, remoteVersionText, StringComparison.OrdinalIgnoreCase)) return;
+            if (string.Equals(_availableUpdateVersion, remoteVersionText, StringComparison.OrdinalIgnoreCase) &&
+                UpdateBanner.Visibility == Visibility.Visible) return;
 
             var asset = root.GetProperty("assets").EnumerateArray()
                 .FirstOrDefault(a => a.GetProperty("name").GetString() == "KIRI-Voice-win-x64.zip");
@@ -123,13 +138,14 @@ public partial class MainWindow : Window
             UpdateBannerDetails.Text = $"Установлена версия {currentVersion}. Обновление можно установить сейчас или позже.";
             UpdateBanner.Visibility = Visibility.Visible;
         }
-        catch (Exception ex)
+        catch
         {
-            StatusText.Text = $"Не удалось проверить обновления: {ex.Message}";
+            // A temporary GitHub/network failure must not interrupt voice chat.
+            // The timer will retry automatically.
         }
     }
 
-    private async void InstallUpdateButton_Click(object sender, RoutedEventArgs e)
+        private async void InstallUpdateButton_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(_availableUpdateVersion) ||
             string.IsNullOrWhiteSpace(_availableUpdateUrl) ||
@@ -141,6 +157,7 @@ public partial class MainWindow : Window
 
     private void DismissUpdateButton_Click(object sender, RoutedEventArgs e)
     {
+        _dismissedUpdateVersion = _availableUpdateVersion;
         UpdateBanner.Visibility = Visibility.Collapsed;
     }
 
