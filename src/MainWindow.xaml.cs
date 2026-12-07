@@ -2808,7 +2808,18 @@ rmdir /S /Q "{tempRoot}"
 
     private static byte[]? LoadAvatarBytes()
     {
-        try { return File.Exists(AvatarFilePath) ? File.ReadAllBytes(AvatarFilePath) : null; }
+        try
+        {
+            if (!File.Exists(AvatarFilePath)) return null;
+            var bytes = File.ReadAllBytes(AvatarFilePath);
+            if (bytes.Length <= 44 * 1024) return bytes;
+
+            // Keep the encoded WebSocket frame below the 60 KiB limit used by
+            // already-deployed relay instances.
+            var compressed = PrepareAvatarBytes(AvatarFilePath);
+            File.WriteAllBytes(AvatarFilePath, compressed);
+            return compressed;
+        }
         catch { return null; }
     }
 
@@ -2842,7 +2853,7 @@ rmdir /S /Q "{tempRoot}"
             encoder.Frames.Add(BitmapFrame.Create(resized));
             using var output = new MemoryStream();
             encoder.Save(output);
-            if (output.Length <= 45 * 1024) return output.ToArray();
+            if (output.Length <= 44 * 1024) return output.ToArray();
         }
         throw new InvalidOperationException("Изображение слишком большое после сжатия. Выбери другое.");
     }
