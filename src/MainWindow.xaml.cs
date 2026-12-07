@@ -449,6 +449,7 @@ rmdir /S /Q "{tempRoot}"
             await socket.ConnectAsync(builder.Uri, timeout.Token);
 
             _webrtc = new WebRtcPeerService(_friendCode, SendWebRtcSignalAsync, _selectedInputDeviceIndex, _selectedOutputDeviceIndex);
+            _webrtc.FilePacketReceived += (participantId, packet) => Dispatcher.BeginInvoke(new Action(() => ReceiveFileOffer(participantId, packet)));
             _webrtc.StatusChanged += message => Dispatcher.Invoke(() => StatusText.Text = message);
             _webrtc.SpeakingChanged += (participantId, speaking) =>
                 Dispatcher.BeginInvoke(new Action(() => SetParticipantSpeaking(participantId, speaking)));
@@ -1948,6 +1949,72 @@ rmdir /S /Q "{tempRoot}"
             card.Child = stack;
             ParticipantsCenterPanel.Children.Add(card);
         }
+    }
+
+    private readonly Dictionary<string, string> _offeredFilePaths = new(StringComparer.OrdinalIgnoreCase);
+
+    private void ChatFiles_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) && _webrtc?.FilePeers.Length > 0
+            ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void ChatFiles_Drop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+            await OfferChatFilesAsync(paths);
+    }
+
+    private async void ChatFiles_Pick(object sender, RoutedEventArgs e)
+    {
+        var picker = new OpenFileDialog { Multiselect = true, Title = "Прикрепить файлы" };
+        if (picker.ShowDialog(this) == true) await OfferChatFilesAsync(picker.FileNames);
+    }
+
+    private async Task OfferChatFilesAsync(string[] paths)
+    {
+        var connection = _webrtc;
+        if (connection == null || connection.FilePeers.Length == 0)
+        {
+            StatusText.Text = "Нет участников с прямым соединением.";
+            return;
+        }
+        foreach (var path in paths)
+        {
+            if (!File.Exists(path)) continue;
+            try
+            {
+                StatusText.Text = "Подготовка файла: " + Path.GetFileName(path);
+                var manifest = await FileTransferManifest.CreateAsync(path, CancellationToken.None);
+                if (_webrtc != connection) return;
+                _offeredFilePaths[manifest.Sha256] = path;
+                var packet = Encoding.UTF8.GetBytes("OFFER|" + JsonSerializer.Serialize(manifest));
+                var count = 0;
+                foreach (var peer in connection.FilePeers)
+                    if (connection.SendFilePacket(peer, packet)) count++;
+                if (count > 0)
+                    AddChatMessage(_profileName, "📎 " + manifest.Name + " · " + manifest.Length.ToString("N0") + " байт");
+                StatusText.Text = count > 0 ? "Файл предложен участникам напрямую." : "Нет доступных получателей.";
+            }
+            catch (Exception ex) { StatusText.Text = "Ошибка подготовки файла: " + ex.Message; }
+        }
+    }
+
+    private void ReceiveFileOffer(string participantId, byte[] packet)
+    {
+        if (packet.Length > 8192) return;
+        var text = Encoding.UTF8.GetString(packet);
+        if (!text.StartsWith("OFFER|", StringComparison.Ordinal)) return;
+        try
+        {
+            var manifest = JsonSerializer.Deserialize<FileTransferManifest>(text.Substring(6));
+            if (manifest == null || !manifest.IsValid) return;
+            var name = _participantNames.TryGetValue(participantId, out var display) ? display : participantId;
+            AddChatMessage(name, "📎 " + manifest.Name + " · " + manifest.Length.ToString("N0") + " байт");
+        }
+        catch (JsonException) { }
     }
 
     private async void SendChatButton_Click(object sender, RoutedEventArgs e)
