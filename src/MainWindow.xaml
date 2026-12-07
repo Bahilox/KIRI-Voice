@@ -120,16 +120,7 @@
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <StackPanel Grid.Row="0" Margin="18,18,18,12">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Canvas Width="34" Height="34" Margin="0,0,8,0">
-                            <Ellipse Canvas.Left="2" Canvas.Top="7" Width="30" Height="25" Fill="#F39A32"/>
-                            <Ellipse Canvas.Left="1" Canvas.Top="1" Width="32" Height="29" Fill="#A92C91" Stroke="#D65BC8" StrokeThickness="1.5"/>
-                            <Ellipse Canvas.Left="10" Canvas.Top="9" Width="14" Height="13" Fill="#211329" Stroke="#74266F" StrokeThickness="1.5"/>
-                            <Ellipse Canvas.Left="8" Canvas.Top="3" Width="4" Height="4" Fill="#FFE2A4"/>
-                            <Ellipse Canvas.Left="23" Canvas.Top="5" Width="4" Height="4" Fill="#E8A1F2"/>
-                            <Ellipse Canvas.Left="5" Canvas.Top="19" Width="4" Height="4" Fill="#E8A1F2"/>
-                            <Ellipse Canvas.Left="25" Canvas.Top="20" Width="4" Height="4" Fill="#FFE2A4"/>
-                            <Ellipse Canvas.Left="16" Canvas.Top="2" Width="3" Height="3" Fill="#FFE2A4"/>
-                        </Canvas>
+                        <Image Source="Assets/kiri-donut-logo.png" Width="38" Height="38" Stretch="Uniform" Margin="0,0,8,0" ToolTip="KIRI Voice"/>
                         <TextBlock Text="KIRI" FontSize="26" FontWeight="Bold" Foreground="#F3E6F7"/>
                     </StackPanel>
                     <TextBlock Text="VOICE" FontSize="10" FontWeight="Bold" Foreground="#D58AE4" Margin="2,-2,0,18"/>
@@ -159,7 +150,7 @@
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <Border Grid.Column="0" Width="36" Height="36" CornerRadius="18" ClipToBounds="True" Background="#704080" VerticalAlignment="Center">
-                            <Image x:Name="ProfileAvatarImage" Stretch="UniformToFill" Clip="M18,0 A18,18 0 1 1 17.99,0 Z"/>
+                            <Image x:Name="ProfileAvatarImage" Stretch="UniformToFill"/>
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,4,0">
                             <TextBlock x:Name="ProfileNameText" Text="Пользователь" FontSize="12" FontWeight="SemiBold"
