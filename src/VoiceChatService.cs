@@ -24,6 +24,8 @@ public sealed class VoiceChatService : IAsyncDisposable
     private volatile bool _disposed;
     private volatile bool _deafened;
     private bool _recording;
+    public bool NoiseSuppressionEnabled { get; set; } = true;
+    private readonly AudioNoiseSuppressor _noiseSuppressor = new();
 
     public event Action<string>? StatusChanged;
     public event Action<string, bool>? SpeakingChanged;
@@ -176,7 +178,13 @@ public sealed class VoiceChatService : IAsyncDisposable
             return;
         var packet = new byte[e.BytesRecorded];
         Buffer.BlockCopy(e.Buffer, 0, packet, 0, e.BytesRecorded);
-        UpdateVoiceActivity("", DetectVoice(packet), true);
+                if (NoiseSuppressionEnabled)
+        {
+            var samples = new short[packet.Length / 2];
+            Buffer.BlockCopy(packet, 0, samples, 0, packet.Length);
+            _noiseSuppressor.Process(samples);
+            Buffer.BlockCopy(samples, 0, packet, 0, packet.Length);
+        }UpdateVoiceActivity("", DetectVoice(packet), true);
         _outgoing.Writer.TryWrite(packet);
     }
 

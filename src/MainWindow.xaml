@@ -376,6 +376,7 @@
                         <ComboBoxItem Content="Чёткая речь"/>
                         <ComboBoxItem Content="Шумное помещение"/>
                     </ComboBox>
+                    <CheckBox x:Name="NoiseSuppressionCheck" Content="Шумоподавление" IsChecked="True" Foreground="#F3E6F7" Margin="0,10,0,2" Checked="NoiseSuppression_Changed" Unchecked="NoiseSuppression_Changed"/>
                     <TextBlock Text="Устройство вывода" Style="{StaticResource PopupLabel}"/>
                     <ComboBox x:Name="OutputDeviceCombo" Style="{StaticResource PopupCombo}" SelectionChanged="AudioDeviceCombo_SelectionChanged"/>
                     <TextBlock Text="Громкость микрофона" Style="{StaticResource PopupLabel}"/>

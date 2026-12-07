@@ -121,6 +121,7 @@ public partial class MainWindow : Window
     private static string FriendsFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "friends.json");
     private static string InputDeviceFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "microphone-device.txt");
     private static string OutputDeviceFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "speaker-device.txt");
+    private static string NoiseSuppressionFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "noise-suppression.txt");
     private static string AvatarFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "avatar.jpg");
     private static string HotkeySettingsFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KIRI Voice", "hotkeys.json");
 
@@ -137,6 +138,7 @@ public partial class MainWindow : Window
         _selectedInputDeviceIndex = LoadInputDeviceIndex();
         _selectedOutputDeviceIndex = LoadOutputDeviceIndex();
         InitializeAudioPopup();
+        NoiseSuppressionCheck.IsChecked = LoadNoiseSuppressionSetting();
         _myAvatarBytes = LoadAvatarBytes();
         _friends.AddRange(LoadFriends());
         var normalizedFriendNames = false;
@@ -2054,6 +2056,26 @@ var chatLabel = _unreadDirectMessages.TryGetValue(friend.Id, out var unread) && 
         _webrtc.OutputVolumePercent = (int)Math.Round(OutputVolumeSlider.Value);
     }
 
+
+    private static bool LoadNoiseSuppressionSetting()
+    {
+        try { return !File.Exists(NoiseSuppressionFilePath) || File.ReadAllText(NoiseSuppressionFilePath).Trim() != "false"; }
+        catch { return true; }
+    }
+
+    private void NoiseSuppression_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized || NoiseSuppressionCheck == null) return;
+        var enabled = NoiseSuppressionCheck.IsChecked == true;
+        if (_webrtc != null) _webrtc.NoiseSuppressionEnabled = enabled;
+        if (_voiceChat != null) _voiceChat.NoiseSuppressionEnabled = enabled;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(NoiseSuppressionFilePath)!);
+            File.WriteAllText(NoiseSuppressionFilePath, enabled ? "true" : "false");
+        }
+        catch { }
+    }
     private void InputProfileCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_webrtc == null || InputProfileCombo.SelectedItem is not ComboBoxItem item) return;
