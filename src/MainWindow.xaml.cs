@@ -135,6 +135,13 @@ public partial class MainWindow : Window
         InitializeAudioPopup();
         _myAvatarBytes = LoadAvatarBytes();
         _friends.AddRange(LoadFriends());
+        foreach (var friend in _friends)
+        {
+            if (friend.AvatarBytes is { Length: > 0 } avatar)
+                _participantAvatarBytes[friend.Id] = avatar;
+            if (!string.IsNullOrWhiteSpace(friend.ProfileName))
+                _participantNames[friend.Id] = friend.ProfileName;
+        }
         ProfileNameText.Text = _profileName;
         UserNameBox.Text = _profileName;
         if (_myAvatarBytes != null) ProfileAvatarImage.Source = CreateAvatarImage(_myAvatarBytes);
@@ -719,6 +726,9 @@ rmdir /S /Q "{tempRoot}"
             _webrtc.ScreenFrameReceived += (participantId, frame) =>
                 Dispatcher.BeginInvoke(new Action(() => ShowScreenFrame(participantId, frame)));
             _participantNames.Clear();
+            foreach (var friend in _friends)
+                if (!string.IsNullOrWhiteSpace(friend.ProfileName))
+                    _participantNames[friend.Id] = friend.ProfileName;
             _participantNames[_friendCode] = _profileName;
             _roomParticipants.Clear();
             _roomParticipants.Add(_friendCode);
@@ -953,6 +963,7 @@ rmdir /S /Q "{tempRoot}"
                         Dispatcher.Invoke(() =>
                         {
                             _participantNames[peerId] = peerName;
+                            UpdateSavedFriendProfile(peerId, profileName: peerName);
                             RefreshParticipants();
                         });
                     }
@@ -960,7 +971,7 @@ rmdir /S /Q "{tempRoot}"
                 else if (text.StartsWith("AVATAR|"))
                 {
                     var separator = text.IndexOf('|', 7);
-                    if (separator > 7 && text.Length <= 60 * 1024)
+                    if (separator > 7 && text.Length <= 64 * 1024)
                     {
                         var peerId = text[7..separator];
                         try
@@ -971,9 +982,15 @@ rmdir /S /Q "{tempRoot}"
                                 Dispatcher.Invoke(() =>
                                 {
                                     if (bytes.Length == 0)
+                                    {
                                         _participantAvatarBytes.Remove(peerId);
+                                        UpdateSavedFriendProfile(peerId, clearAvatar: true);
+                                    }
                                     else
+                                    {
                                         _participantAvatarBytes[peerId] = bytes;
+                                        UpdateSavedFriendProfile(peerId, avatarBytes: bytes);
+                                    }
                                     RefreshParticipants();
                                 });
                             }
@@ -1075,8 +1092,7 @@ rmdir /S /Q "{tempRoot}"
 
     private void UpdateHostStatus()
     {
-        var hostName = _participantNames.TryGetValue(_currentRoomHostId, out var name)
-            ? name : (_currentRoomHostId == _friendCode ? _profileName : _currentRoomHostId);
+        var hostName = GetParticipantDisplayName(_currentRoomHostId);
         VoiceRoomSubtitleText.Text = string.IsNullOrEmpty(_currentRoomHostId)
             ? "Выбор сервера комнаты..."
             : $"Сервер комнаты: {hostName} · {(_roomHostMode == "auto" ? "авто" : "вручную")}";
@@ -1098,8 +1114,7 @@ rmdir /S /Q "{tempRoot}"
             Foreground = Brushes.White
         };
         var panel = new StackPanel { Margin = new Thickness(22) };
-        var currentName = _participantNames.TryGetValue(_currentRoomHostId, out var saved)
-            ? saved : (_currentRoomHostId == _friendCode ? _profileName : _currentRoomHostId);
+        var currentName = GetParticipantDisplayName(_currentRoomHostId);
         panel.Children.Add(new TextBlock { Text = "Текущий координатор комнаты", Foreground = Brushes.LightGray, FontSize = 12 });
         panel.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(_currentRoomHostId) ? "Определяется..." : currentName,
             FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 5, 0, 15) });
@@ -1113,7 +1128,7 @@ rmdir /S /Q "{tempRoot}"
         var participants = new ComboBox { Margin = new Thickness(0, 6, 0, 16), Padding = new Thickness(7), Background = Brushes.White, Foreground = Brushes.Black };
         foreach (var id in _roomParticipants)
         {
-            var display = _participantNames.TryGetValue(id, out var participantName) ? participantName : id;
+            var display = GetParticipantDisplayName(id);
             participants.Items.Add(new ComboBoxItem { Content = id == _friendCode ? display + " (вы)" : display, Tag = id });
             if (id == _currentRoomHostId) participants.SelectedIndex = participants.Items.Count - 1;
         }
@@ -1315,7 +1330,49 @@ rmdir /S /Q "{tempRoot}"
         File.WriteAllText(FriendsFilePath, JsonSerializer.Serialize(_friends, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
     }
 
-    private string? FindFriendName(string id) => _friends.FirstOrDefault(friend => friend.Id == id)?.Name;
+    private FriendContact? FindFriend(string id) =>
+        _friends.FirstOrDefault(friend => string.Equals(friend.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    private string? FindFriendName(string id) => FindFriend(id)?.Name;
+
+    private string GetParticipantDisplayName(string id)
+    {
+        if (string.Equals(id, _friendCode, StringComparison.OrdinalIgnoreCase))
+            return _profileName;
+        var localName = FindFriendName(id);
+        if (!string.IsNullOrWhiteSpace(localName))
+            return localName;
+        if (_participantNames.TryGetValue(id, out var profileName) && !string.IsNullOrWhiteSpace(profileName))
+            return profileName;
+        return id[..Math.Min(8, id.Length)];
+    }
+
+    private void UpdateSavedFriendProfile(string id, string? profileName = null, byte[]? avatarBytes = null, bool clearAvatar = false)
+    {
+        var index = _friends.FindIndex(friend => string.Equals(friend.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return;
+        var current = _friends[index];
+        var nextProfileName = string.IsNullOrWhiteSpace(profileName) ? current.ProfileName : profileName.Trim();
+        var avatarChanged = clearAvatar
+            ? current.AvatarBytes is not null
+            : avatarBytes is not null && (current.AvatarBytes is null || !current.AvatarBytes.SequenceEqual(avatarBytes));
+        if (string.Equals(current.ProfileName, nextProfileName, StringComparison.Ordinal) && !avatarChanged)
+            return;
+        _friends[index] = current with
+        {
+            ProfileName = nextProfileName,
+            AvatarBytes = clearAvatar ? null : avatarBytes ?? current.AvatarBytes
+        };
+        try
+        {
+            SaveFriends();
+            RefreshFriends();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Не удалось сохранить данные друга: " + ex.Message;
+        }
+    }
 
     private async Task ConnectPresenceAsync()
     {
@@ -1470,7 +1527,7 @@ rmdir /S /Q "{tempRoot}"
     private void AddParticipantFriendButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button button && button.Tag is string id)
-            AddFriendByCode(id, _participantNames.TryGetValue(id, out var participantName) ? participantName : id[..Math.Min(8, id.Length)]);
+            AddFriendByCode(id, GetParticipantDisplayName(id));
     }
 
     private void AddFriendByCode(string rawCode, string? suggestedName = null)
@@ -1509,7 +1566,10 @@ rmdir /S /Q "{tempRoot}"
                 MessageBox.Show(dialog, "Имя должно содержать от 1 до 32 символов.");
                 return;
             }
-            _friends.Add(new FriendContact(id, label));
+            var publicName = _participantNames.TryGetValue(id, out var remoteName) ? remoteName : null;
+            byte[]? avatarBytes = _participantAvatarBytes.TryGetValue(id, out var receivedAvatar) && receivedAvatar.Length > 0
+                ? receivedAvatar.ToArray() : null;
+            _friends.Add(new FriendContact(id, label, publicName, avatarBytes));
             try { SaveFriends(); }
             catch (Exception ex) { _friends.RemoveAll(friend => friend.Id == id); MessageBox.Show(dialog, ex.Message); return; }
             RefreshFriends();
@@ -1529,25 +1589,185 @@ rmdir /S /Q "{tempRoot}"
         FriendsPanel.Children.Clear();
         foreach (var friend in _friends.OrderBy(friend => friend.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            var row = new Border { Background = new SolidColorBrush(Color.FromRgb(41, 45, 55)),
-                CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 6) };
+            var row = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(41, 45, 55)),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(6),
+                Margin = new Thickness(0, 0, 0, 6)
+            };
             var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var label = new StackPanel();
-            label.Children.Add(new TextBlock { Text = friend.Name, Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold });
-            label.Children.Add(new TextBlock { Text = friend.Id[..8], Foreground = Brushes.Gray, FontSize = 9 });
-            Grid.SetColumn(label, 0);
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            UIElement avatarContent;
+            try
+            {
+                avatarContent = friend.AvatarBytes is { Length: > 0 } avatarBytes
+                    ? new Image
+                    {
+                        Source = CreateAvatarImage(avatarBytes),
+                        Width = 34,
+                        Height = 34,
+                        Stretch = Stretch.UniformToFill,
+                        Clip = new EllipseGeometry(new Rect(0, 0, 34, 34))
+                    }
+                    : new TextBlock
+                    {
+                        Text = string.IsNullOrWhiteSpace(friend.Name) ? "?" : friend.Name[..1].ToUpperInvariant(),
+                        Foreground = Brushes.White,
+                        FontSize = 15,
+                        FontWeight = FontWeights.Bold,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+            }
+            catch
+            {
+                avatarContent = new TextBlock
+                {
+                    Text = string.IsNullOrWhiteSpace(friend.Name) ? "?" : friend.Name[..1].ToUpperInvariant(),
+                    Foreground = Brushes.White,
+                    FontSize = 15,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+            }
+
+            var avatar = new Border
+            {
+                Width = 34,
+                Height = 34,
+                CornerRadius = new CornerRadius(17),
+                ClipToBounds = true,
+                Background = new SolidColorBrush(Color.FromRgb(73, 82, 130)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = avatarContent
+            };
+            Grid.SetColumn(avatar, 0);
+            grid.Children.Add(avatar);
+
+            var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) };
+            label.Children.Add(new TextBlock
+            {
+                Text = friend.Name,
+                Foreground = Brushes.White,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            var secondary = !string.IsNullOrWhiteSpace(friend.ProfileName) &&
+                !string.Equals(friend.ProfileName, friend.Name, StringComparison.OrdinalIgnoreCase)
+                ? friend.ProfileName
+                : friend.Id[..8];
+            label.Children.Add(new TextBlock
+            {
+                Text = secondary,
+                Foreground = Brushes.Gray,
+                FontSize = 9,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            Grid.SetColumn(label, 1);
             grid.Children.Add(label);
-            var call = new Button { Content = "Позвонить", Tag = friend.Id, Padding = new Thickness(7, 5, 7, 5), FontSize = 10 };
+
+            var rename = new Button
+            {
+                Content = "✎",
+                Tag = friend.Id,
+                Width = 26,
+                Height = 28,
+                Padding = new Thickness(0),
+                Margin = new Thickness(2, 0, 2, 0),
+                FontSize = 13,
+                ToolTip = "Изменить своё имя друга"
+            };
+            rename.Click += RenameFriendButton_Click;
+            Grid.SetColumn(rename, 2);
+            grid.Children.Add(rename);
+
+            var call = new Button
+            {
+                Content = "Позвонить",
+                Tag = friend.Id,
+                Padding = new Thickness(5, 5, 5, 5),
+                FontSize = 9
+            };
             call.Click += CallFriendButton_Click;
-            Grid.SetColumn(call, 1);
+            Grid.SetColumn(call, 3);
             grid.Children.Add(call);
+
             row.Child = grid;
             FriendsPanel.Children.Add(row);
         }
         if (_friends.Count == 0)
-            FriendsPanel.Children.Add(new TextBlock { Text = "Пока нет друзей. Обменяйтесь кодами.", Foreground = Brushes.Gray, FontSize = 11, TextWrapping = TextWrapping.Wrap });
+            FriendsPanel.Children.Add(new TextBlock
+            {
+                Text = "Пока нет друзей. Обменяйтесь кодами.",
+                Foreground = Brushes.Gray,
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap
+            });
+    }
+
+    private void RenameFriendButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.Tag is not string id) return;
+        var index = _friends.FindIndex(friend => string.Equals(friend.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return;
+
+        var friend = _friends[index];
+        var dialog = new Window
+        {
+            Title = "Имя друга",
+            Width = 350,
+            Height = 175,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)),
+            Foreground = Brushes.White
+        };
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(new TextBlock { Text = "Только ты будешь видеть это имя.", Margin = new Thickness(0, 0, 0, 8) });
+        var nameBox = new TextBox { Text = friend.Name, Padding = new Thickness(8) };
+        panel.Children.Add(nameBox);
+        var save = new Button
+        {
+            Content = "Сохранить имя",
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(0, 12, 0, 0),
+            IsDefault = true,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        save.Click += (_, _) =>
+        {
+            var label = nameBox.Text.Trim().Normalize(NormalizationForm.FormC);
+            if (string.IsNullOrWhiteSpace(label) || label.Length > 32 || label.Any(char.IsControl))
+            {
+                MessageBox.Show(dialog, "Имя должно содержать от 1 до 32 символов.");
+                return;
+            }
+
+            _friends[index] = friend with { Name = label };
+            try { SaveFriends(); }
+            catch (Exception ex)
+            {
+                _friends[index] = friend;
+                MessageBox.Show(dialog, ex.Message);
+                return;
+            }
+
+            RefreshFriends();
+            RefreshParticipants();
+            dialog.Close();
+            StatusText.Text = $"Имя друга изменено на «{label}».";
+        };
+        panel.Children.Add(save);
+        dialog.Content = panel;
+        dialog.ShowDialog();
     }
 
     private async void CallFriendButton_Click(object sender, RoutedEventArgs e)
@@ -1573,7 +1793,7 @@ rmdir /S /Q "{tempRoot}"
         }
     }
 
-    private sealed record FriendContact(string Id, string Name);
+    private sealed record FriendContact(string Id, string Name, string? ProfileName = null, byte[]? AvatarBytes = null);
 
     private static string LoadProfileName()
     {
@@ -1789,7 +2009,7 @@ rmdir /S /Q "{tempRoot}"
     private void RefreshScreenShareStreams()
     {
         var activeIds = _screenStreams.Keys
-            .OrderBy(id => _participantNames.TryGetValue(id, out var name) ? name : id, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(GetParticipantDisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
         if (activeIds.Count == 0)
@@ -1828,7 +2048,7 @@ rmdir /S /Q "{tempRoot}"
     private void SwitchScreenShare(int direction)
     {
         var activeIds = _screenStreams.Keys
-            .OrderBy(id => _participantNames.TryGetValue(id, out var name) ? name : id, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(GetParticipantDisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
         if (activeIds.Count < 2) return;
 
@@ -1846,12 +2066,11 @@ rmdir /S /Q "{tempRoot}"
             return;
 
         var participantId = _selectedScreenParticipantId;
-        var displayName = _participantNames.TryGetValue(participantId, out var name)
-            ? name : participantId[..Math.Min(8, participantId.Length)];
+        var displayName = GetParticipantDisplayName(participantId);
         ScreenShareTitleText.Text = "Экран: " + displayName;
         ScreenShareImage.Source = stream.Frame;
         var activeIds = _screenStreams.Keys
-            .OrderBy(id => _participantNames.TryGetValue(id, out var savedName) ? savedName : id, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(GetParticipantDisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
         var selectedIndex = activeIds.FindIndex(id => string.Equals(id, participantId, StringComparison.OrdinalIgnoreCase));
         ScreenShareStreamCountText.Text = $"{Math.Max(0, selectedIndex) + 1}/{activeIds.Count}";
@@ -2228,9 +2447,22 @@ rmdir /S /Q "{tempRoot}"
 
         var profilePanel = new StackPanel { Margin = new Thickness(16) };
         profilePanel.Children.Add(new TextBlock { Text = "Имя пользователя", Foreground = Brushes.LightGray, Margin = new Thickness(0, 0, 0, 8) });
-        var nameBox = new TextBox { Text = _profileName, Padding = new Thickness(9),
-            Background = new SolidColorBrush(Color.FromRgb(23, 26, 33)), Foreground = Brushes.White };
+        var nameBox = new TextBox
+        {
+            Text = _profileName,
+            Padding = new Thickness(9),
+            Background = new SolidColorBrush(Color.FromRgb(23, 26, 33)),
+            Foreground = Brushes.White,
+            Language = System.Windows.Markup.XmlLanguage.GetLanguage("ru-RU")
+        };
         profilePanel.Children.Add(nameBox);
+        profilePanel.Children.Add(new TextBlock
+        {
+            Text = "Можно использовать русские и английские буквы, цифры и пробелы.",
+            Foreground = Brushes.Gray,
+            FontSize = 10,
+            Margin = new Thickness(0, 5, 0, 0)
+        });
         byte[]? pendingAvatarBytes = _myAvatarBytes;
         var avatarButton = new Button { Content = pendingAvatarBytes == null ? "Выбрать аватарку…" : "Изменить аватарку…",
             Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
@@ -2479,10 +2711,11 @@ rmdir /S /Q "{tempRoot}"
         var cancel = new Button { Content = "Отмена", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
         save.Click += (_, _) =>
         {
-            var value = nameBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(value) || value.Length > 32)
+            var value = nameBox.Text.Trim().Normalize(NormalizationForm.FormC);
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 32 ||
+                value.Any(c => char.IsControl(c) || c == '|'))
             {
-                MessageBox.Show(dialog, "Имя должно содержать от 1 до 32 символов.", "Профиль", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(dialog, "Никнейм должен содержать от 1 до 32 символов. Русские буквы поддерживаются.", "Профиль", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             if (!HotkeySettingsAreUnique(pendingHotkeys))
@@ -2523,9 +2756,11 @@ rmdir /S /Q "{tempRoot}"
             ProfileAvatarImage.Source = _myAvatarBytes == null ? null : CreateAvatarImage(_myAvatarBytes);
             _participantAvatarBytes[_friendCode] = _myAvatarBytes ?? Array.Empty<byte>();
             if (_relaySocket?.State == WebSocketState.Open)
+            {
+                _ = SendRoomTextAsync("PROFILE|" + _profileName.Replace("|", ""));
                 _ = SendRoomTextAsync("AVATAR|" + _friendCode + "|" +
                     (_myAvatarBytes is { Length: > 0 } ? Convert.ToBase64String(_myAvatarBytes) : ""));
-            _profileName = value;
+            }
             ProfileNameText.Text = value;
             UserNameBox.Text = value;
             _participantNames[_friendCode] = value;
@@ -2604,7 +2839,7 @@ rmdir /S /Q "{tempRoot}"
     private void ShowParticipantVolumeDialog(string participantId)
     {
         if (_webrtc == null && _voiceChat == null) return;
-        var name = _participantNames.TryGetValue(participantId, out var knownName) ? knownName : participantId[..Math.Min(8, participantId.Length)];
+        var name = GetParticipantDisplayName(participantId);
         var initialVolume = _webrtc?.GetRemoteVolume(participantId) ?? _voiceChat?.GetRemoteVolume(participantId) ?? 100;
         var dialog = new Window
         {
@@ -2664,8 +2899,7 @@ rmdir /S /Q "{tempRoot}"
         _participantAvatarBorders.Clear();
         foreach (var participant in _roomParticipants.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
-            var displayName = _participantNames.TryGetValue(participant, out var savedName)
-                ? savedName : FindFriendName(participant) ?? participant[..Math.Min(8, participant.Length)];
+            var displayName = GetParticipantDisplayName(participant);
             var speaking = _speakingParticipants.Contains(participant);
             var sharingScreen = _screenStreams.ContainsKey(participant);
             ParticipantsSidePanel.Children.Add(new TextBlock { Text = (speaking ? "●  " : "○  ") + displayName + (sharingScreen ? "  ·  📺" : ""),

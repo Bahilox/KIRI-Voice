@@ -85,7 +85,7 @@ public partial class MainWindow
         var stack = new StackPanel();
         stack.Children.Add(new TextBlock
         {
-            Text = _participantNames.GetValueOrDefault(senderId, senderId == _friendCode ? _profileName : senderId),
+            Text = GetParticipantDisplayName(senderId),
             Foreground = Brushes.LightSteelBlue,
             FontSize = 11
         });

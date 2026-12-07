@@ -9,7 +9,7 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapGet("/", () => Results.Json(new
 {
     name = "KIRI Voice Relay",
-    version = "5.9.8",
+    version = "5.9.9",
     status = "online",
     protocol = "WebSocket",
     authentication = "room phrase hash + private friend code",
@@ -115,6 +115,8 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
     await SendTextAsync(peer, $"HOST|{hostState.HostId}|{hostState.Mode}", context.RequestAborted);
     foreach (var existing in existingPeers)
     {
+        if (!string.IsNullOrWhiteSpace(existing.ProfileName))
+            await SendTextAsync(peer, $"PROFILE|{existing.UserId}|{existing.ProfileName}", context.RequestAborted);
         if (existing.AvatarBytes is { Length: > 0 } avatar)
             await SendTextAsync(peer, $"AVATAR|{existing.UserId}|{Convert.ToBase64String(avatar)}", context.RequestAborted);
     }
@@ -200,7 +202,7 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                 if (text.StartsWith("AVATAR|", StringComparison.Ordinal))
                 {
                     var separator = text.IndexOf('|', 7);
-                    if (separator > 7 && text[7..separator] == userId && text.Length <= 60 * 1024)
+                    if (separator > 7 && text[7..separator] == userId && text.Length <= 64 * 1024)
                     {
                         var encoded = text[(separator + 1)..];
                         if (encoded.Length == 0)
@@ -244,9 +246,12 @@ app.Map("/ws/{roomId}/{userId}", async (HttpContext context, string roomId, stri
                 }
                 if (text.StartsWith("PROFILE|", StringComparison.Ordinal))
                 {
-                    var profileName = text[8..];
-                    if (profileName.Length > 32) continue;
-                    profileName = profileName.Replace("|", "");
+                    var profileName = text[8..].Trim().Normalize(NormalizationForm.FormC);
+                    if (profileName.Length is 0 or > 32 ||
+                        profileName.Any(c => char.IsControl(c) || c == '|'))
+                        continue;
+
+                    peer.ProfileName = profileName;
                     await BroadcastAsync(room, userId,
                         Encoding.UTF8.GetBytes($"PROFILE|{userId}|{profileName}"),
                         WebSocketMessageType.Text, context.RequestAborted);
@@ -356,6 +361,7 @@ sealed class Peer(string userId, WebSocket socket) : IDisposable
     public string UserId { get; } = userId;
     public WebSocket Socket { get; } = socket;
     public byte[]? AvatarBytes { get; set; }
+    public string? ProfileName { get; set; }
     public double? RelayRttMs { get; set; }
 
     public async Task SendAsync(byte[] payload, WebSocketMessageType type, CancellationToken token)
