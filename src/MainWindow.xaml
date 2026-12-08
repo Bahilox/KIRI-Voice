@@ -251,13 +251,14 @@
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid Grid.Row="0">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="●" Foreground="#70C99B" FontSize="12" Margin="0,0,8,0"/>
                             <TextBlock x:Name="VoiceRoomTitleText" Text="Голосовая связь" FontSize="14" FontWeight="SemiBold"/>
                             <TextBlock x:Name="VoiceRoomSubtitleText" Text="Ожидание участников" Foreground="#8F929B" FontSize="11" Margin="10,2,0,0"/>
                         </StackPanel>
-                        <TextBlock Grid.Column="1" x:Name="CallStatusText" Text="Ожидание соединения" Foreground="#BBA9C3" FontSize="10" VerticalAlignment="Center"/>
+                        <Button x:Name="AddCallParticipantButton" Grid.Column="1" Content="♙+" Width="34" Height="30" Margin="8,0,8,0" Padding="0" FontSize="16" Style="{StaticResource ControlButton}" Visibility="Collapsed" ToolTip="Добавить участника в звонок" Click="AddCallParticipantButton_Click"/>
+                        <TextBlock Grid.Column="2" x:Name="CallStatusText" Text="Ожидание соединения" Foreground="#BBA9C3" FontSize="10" VerticalAlignment="Center"/>
                     </Grid>
                     <Grid x:Name="VoiceRoomContentGrid" Grid.Row="1" Margin="0,8,0,0" MinHeight="90">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>

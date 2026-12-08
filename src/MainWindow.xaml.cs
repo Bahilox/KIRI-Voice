@@ -103,6 +103,7 @@ public partial class MainWindow : Window
     private bool _systemAudioShareEnabled;
     private DispatcherTimer? _hostPingTimer;
     private string _currentRoomHostId = "";
+    private string _activeRoomId = "";
     private string _roomHostMode = "auto";
     private long _lastHostPingTicks;
     private readonly Dictionary<string, ScreenStreamState> _screenStreams = new(StringComparer.OrdinalIgnoreCase);
@@ -782,6 +783,7 @@ rmdir /S /Q "{tempRoot}"
                 SetVoiceUiVisibility(true);
                 ConnectedServerPanel.Visibility = Visibility.Visible;
                 DisconnectCallButton.Visibility = Visibility.Visible;
+                AddCallParticipantButton.Visibility = Visibility.Visible;
                 MainTabs.SelectedIndex = 1;
                 ConnectedServerNameText.Text = displayName;
                 VoiceRoomTitleText.Text = "Голосовая связь подключена";
@@ -1138,6 +1140,7 @@ rmdir /S /Q "{tempRoot}"
                     CallStatusText.Text = "Соединение с сервером закрыто";
                     SetVoiceUiVisibility(false);
                     DisconnectCallButton.Visibility = Visibility.Collapsed;
+                    AddCallParticipantButton.Visibility = Visibility.Collapsed;
                     ConnectedServerPanel.Visibility = Visibility.Collapsed;
                     _roomParticipants.Clear();
                     _roomConversationId = "";
@@ -1305,6 +1308,7 @@ rmdir /S /Q "{tempRoot}"
         SetVoiceUiVisibility(false);
         UpdateMicrophoneAppearance();
         DisconnectCallButton.Visibility = Visibility.Collapsed;
+                    AddCallParticipantButton.Visibility = Visibility.Collapsed;
         MicSettingsPopup.IsOpen = false;
         StopScreenShare();
         MicrophoneButton.Content = "Микрофон: выкл.";
@@ -1332,6 +1336,7 @@ rmdir /S /Q "{tempRoot}"
         _roomDirectPeerId = null;
         SetChatInputEnabled(!string.IsNullOrWhiteSpace(_activeConversationId));
         DisconnectCallButton.Visibility = Visibility.Collapsed;
+                    AddCallParticipantButton.Visibility = Visibility.Collapsed;
         _roomParticipants.Clear();
         _speakingParticipants.Clear();
         RefreshParticipants();
@@ -1714,6 +1719,79 @@ rmdir /S /Q "{tempRoot}"
         AddFriendByCode(FriendCodeInput.Text);
     }
 
+
+    private async void AddCallParticipantButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_relaySocket?.State != WebSocketState.Open || string.IsNullOrWhiteSpace(_activeRoomId))
+        {
+            StatusText.Text = "Сначала начни голосовой звонок.";
+            return;
+        }
+        if (_roomParticipants.Count >= 5)
+        {
+            StatusText.Text = "В комнате уже максимальное количество участников — 5.";
+            return;
+        }
+
+        var available = _friends
+            .Where(friend => !_roomParticipants.Contains(friend.Id))
+            .OrderBy(friend => friend.ProfileName ?? friend.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        if (available.Count == 0)
+        {
+            MessageBox.Show(this, "Нет друзей, которых можно добавить. Все друзья уже в комнате или список друзей пуст.",
+                "Добавить участника", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dialog = new Window
+        {
+            Title = "Добавить участника в звонок",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 340,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(33, 25, 43)),
+            Foreground = Brushes.White
+        };
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(new TextBlock { Text = "КОГО ПРИГЛАСИТЬ?", Foreground = new SolidColorBrush(Color.FromRgb(214, 190, 224)), FontSize = 11, FontWeight = FontWeights.Bold, Margin = new Thickness(0,0,0,10) });
+        foreach (var friend in available)
+        {
+            var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var name = new TextBlock { Text = friend.ProfileName ?? friend.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0,0,10,0) };
+            var invite = new Button { Content = "Пригласить", Tag = friend.Id, Padding = new Thickness(10,5,10,5), Background = new SolidColorBrush(Color.FromRgb(166,75,195)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+            invite.Click += async (_, _) =>
+            {
+                if (_roomParticipants.Count >= 5) { StatusText.Text = "Комната заполнена."; return; }
+                invite.IsEnabled = false;
+                try
+                {
+                    if (_presenceSocket?.State != WebSocketState.Open) await ConnectPresenceAsync();
+                    await SendPresenceTextAsync($"CALL|{friend.Id}|{_activeRoomId}|{_profileName.Replace("|", "")}");
+                    invite.Content = "Отправлено";
+                    StatusText.Text = $"Приглашение отправлено: {friend.ProfileName ?? friend.Name}.";
+                }
+                catch (Exception ex)
+                {
+                    invite.IsEnabled = true;
+                    StatusText.Text = "Не удалось отправить приглашение: " + ex.Message;
+                }
+            };
+            Grid.SetColumn(invite, 1);
+            row.Children.Add(name);
+            row.Children.Add(invite);
+            panel.Children.Add(row);
+        }
+        var close = new Button { Content = "Закрыть", Padding = new Thickness(10,6,10,6), Margin = new Thickness(0,12,0,0), HorizontalAlignment = HorizontalAlignment.Right };
+        close.Click += (_, _) => dialog.Close();
+        panel.Children.Add(close);
+        dialog.Content = panel;
+        dialog.ShowDialog();
+    }
     private void AddParticipantFriendButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button button && button.Tag is string id)
